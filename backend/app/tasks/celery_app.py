@@ -25,11 +25,15 @@ celery.conf.update(
     timezone="UTC",
     enable_utc=True,
     beat_schedule={
-        # Fire every 30 s — the minimum poll interval.  The task itself skips
-        # showtimes whose poll_interval_sec hasn't elapsed yet.
-        "poll-seats-every-30s": {
+        # A *tick granularity*, not a poll interval: each firing polls only the
+        # showtimes whose own poll_interval_sec has elapsed. It bounds the
+        # smallest expressible interval and the timing error on every other one
+        # (which is why the due check carries POLL_DUE_SLACK_SEC). Env-tunable
+        # via POLL_BEAT_SECONDS — beat does not hot-reload, so a change needs a
+        # celery-beat restart.
+        "poll-seats-tick": {
             "task": "tasks.poll_seats",
-            "schedule": 30.0,
+            "schedule": settings.poll_beat_seconds,
         },
     },
 )

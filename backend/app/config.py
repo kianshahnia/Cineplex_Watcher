@@ -90,6 +90,58 @@ class Settings(BaseSettings):
     # ONLY when deployed behind a proxy you control (Railway, Fly, Cloudflare).
     rate_limit_trust_forwarded_for: bool = False
 
+    # ------------------------------------------------------------------
+    # Polling cadence
+    # ------------------------------------------------------------------
+    # These are deliberately env-overridable so the upstream request rate can be
+    # retuned on the server with a worker restart — no rebuild, no redeploy.
+    # Nobody knows what Cineplex actually tolerates (the one block we've ever hit
+    # was IP-reputation-based at essentially zero volume, not rate-based), so
+    # being able to back off in 30 seconds is most of the risk mitigation.
+    #
+    # Upstream request rate is roughly:
+    #     watched_showtimes / poll_interval_sec   requests per second
+    # At ~890 watched showtimes and a 60 s baseline that is ~15 req/s. Multiply
+    # by growth in showtime count, NOT in user count — that is the number that
+    # moves the load.
+
+    # How often Celery beat fires the poll task. This is a *tick granularity*,
+    # not a poll interval: each tick polls only the showtimes whose own interval
+    # has elapsed. It bounds two things — the smallest expressible interval, and
+    # the timing error on every other one (which is why the due check below
+    # carries half a tick of slack).
+    poll_beat_seconds: float = 10.0
+    # Baseline interval for every showtime, whatever its start time.
+    poll_interval_sec: int = 60
+    # Faster interval for screenings starting within `poll_near_hours`, where
+    # cart abandonment genuinely spikes and a late alert is worthless.
+    poll_interval_near_sec: int = 30
+    poll_near_hours: float = 2.0
+    # How many showtimes may have an upstream request in flight at once. Bounded
+    # so we never burst the whole due list at Cineplex in one go. The ceiling is
+    # WAF tolerance, not CPU. If raised much beyond this, check the Postgres
+    # connection budget too — the Celery engine uses NullPool, so each concurrent
+    # poll holds its own connection.
+    poll_concurrency: int = 20
+
+    # ------------------------------------------------------------------
+    # Cineplex block canary
+    # ------------------------------------------------------------------
+    # A WAF block looks like a high proportion of a cycle's fetches failing at
+    # once (403s). Below these thresholds a cycle is just having a bad time;
+    # above them we assume we are being blocked, log an ERROR, and stop pinging
+    # the healthcheck so the existing dead-man's-switch alerts.
+    cineplex_block_fail_ratio: float = 0.5
+    # Minimum number of polled showtimes before the ratio means anything — three
+    # failures out of four is noise, not a signal.
+    cineplex_block_min_sample: int = 20
+    # When the canary trips, pause polling for this many seconds rather than
+    # firing another ~1.3M failing requests a day at a WAF that has just decided
+    # it doesn't like us — continuing to hammer can deepen a block instead of
+    # riding it out. Self-recovers when the key expires. Set 0 to disable the
+    # pause and keep canary logging only.
+    cineplex_block_backoff_sec: int = 300
+
     # Monitoring — poll-cycle dead-man's-switch (healthchecks.io or similar).
     # The poller GETs this URL after every successful cycle; if pings stop
     # (worker crashed / OOM'd), the external monitor alerts us. This closes the

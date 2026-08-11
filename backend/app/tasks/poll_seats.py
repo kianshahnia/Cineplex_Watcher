@@ -1,8 +1,9 @@
 """Celery task: poll Cineplex for seat availability changes.
 
-Scheduled by Celery beat every 30 seconds (the minimum poll interval).
-Each run checks all active showtimes and skips any that aren't yet due for
-a refresh based on their individual ``poll_interval_sec`` setting.
+Scheduled by Celery beat every ``settings.poll_beat_seconds``. Each run checks
+all active showtimes and skips any that aren't yet due for a refresh based on
+their individual ``poll_interval_sec`` setting, so the beat is a *tick
+granularity* rather than the rate anything is actually polled at.
 
 Sync / async bridge
 -------------------
@@ -91,12 +92,38 @@ log = structlog.get_logger()
 CINEPLEX_API_BASE = "https://apis.cineplex.com/prod/ticketing/api/v1"
 
 # How many showtimes to poll concurrently within a single cycle. Bounded so we
-# never burst the whole showtime list at Cineplex at once (which would look like
-# an attack to the Imperva WAF and blow the per-IP request budget — see
-# docs/scaling.md Finding 2). At 5, a ~140-showtime cycle that ran ~60 s
-# strictly-sequentially collapses to ~10 s while peaking at only 5 in-flight
-# upstream requests. Raise cautiously; the ceiling is WAF tolerance, not CPU.
-POLL_CONCURRENCY = 5
+# never burst the whole due list at Cineplex at once (which would look like an
+# attack to the Imperva WAF and blow the per-IP request budget — see
+# docs/scaling.md Finding 2). Raise cautiously; the ceiling is WAF tolerance,
+# not CPU. Env-tunable via POLL_CONCURRENCY.
+POLL_CONCURRENCY = settings.poll_concurrency
+
+# Half a beat tick of slack on the "is this showtime due?" check.
+#
+# Without it every interval silently runs one full tick slow. `now` is sampled
+# once at the top of the cycle, but `last_polled_at` is stamped part-way through
+# it, inside _poll_showtime — so a showtime polled at T+2s reads as only 8 s
+# elapsed at the next 10 s tick. With a 60 s interval it would fail
+# `elapsed < 60` at the T+60 tick (58 s elapsed) and not poll until T+70. Every
+# tier was inflated by exactly one beat period: the old 30 s tier really polled
+# every 60 s, and the old 300 s tier every 330 s.
+#
+# Half a tick makes the comparison round-to-nearest instead of round-down, so a
+# 60 s showtime becomes due at >= 55 s elapsed and lands on the T+60 tick. The
+# cost is polling up to half a tick early, which is inside budget.
+POLL_DUE_SLACK_SEC = settings.poll_beat_seconds / 2
+
+# Hard ceiling on how long one cycle may spend dispatching polls.
+#
+# This exists for the upstream-outage case, not the happy path (a normal cycle
+# is a few seconds). If Cineplex stops answering, every request burns the full
+# _HTTP_TIMEOUT, and an unbounded cycle would run
+# `showtimes / POLL_CONCURRENCY * _HTTP_TIMEOUT` — at ~890 showtimes that is
+# minutes, past POLL_LOCK_TTL_SEC. The lock would then lapse mid-cycle and let a
+# second cycle start, which is precisely what it exists to prevent. Bounding the
+# cycle keeps it inside the TTL unconditionally; showtimes cut off by the budget
+# are simply picked up on the next tick.
+CYCLE_BUDGET_SEC = 240.0
 
 # One real, stable User-Agent instead of httpx's default ``python-httpx/x.y``.
 # It's honest (identifies the app + a contact URL) rather than a spoofed browser
@@ -105,16 +132,22 @@ POLL_CONCURRENCY = 5
 # UA is good-citizen and less obviously bot-like than the library default.
 _USER_AGENT = "Cinewatch/1.0 (+https://cinewatch.ca)"
 
-# Connection-pool limits for the per-cycle shared client. With POLL_CONCURRENCY
-# fetches in flight, ≤5 sockets are ever open; keepalive_expiry (30 s) keeps them
-# warm across the whole cycle so seat polls reuse connections instead of paying a
-# fresh TCP+TLS handshake (~300–800 ms) every request.
+# Connection-pool limits for the per-cycle shared client. At most
+# POLL_CONCURRENCY fetches are ever in flight, so that many sockets suffice;
+# keepalive_expiry (30 s) keeps them warm across the whole cycle so seat polls
+# reuse connections instead of paying a fresh TCP+TLS handshake (~300–800 ms)
+# every request.
 _HTTP_LIMITS = httpx.Limits(
     max_connections=POLL_CONCURRENCY * 2,
     max_keepalive_connections=POLL_CONCURRENCY,
     keepalive_expiry=30.0,
 )
-_HTTP_TIMEOUT = 15.0
+# Deliberately tight. The endpoint answers in ~0.2–0.5 s in the normal case, so
+# this only ever bites during an upstream problem — and there, waiting 15 s per
+# request just multiplies out into the cycle-length blowup CYCLE_BUDGET_SEC
+# exists to contain. Failing fast and retrying next tick is strictly better than
+# holding a concurrency slot open for a request that is not coming back.
+_HTTP_TIMEOUT = 8.0
 
 # ---------------------------------------------------------------------------
 # Celery-specific SQLAlchemy engine (NullPool — no connection reuse across
@@ -133,50 +166,55 @@ _session_factory = async_sessionmaker(_engine, class_=AsyncSession, expire_on_co
 def get_poll_interval(showtime_at: datetime | None) -> int:
     """Return the recommended poll interval in seconds, or -1 to stop polling.
 
-    Takes the **aware UTC** ``showtimes.showtime_at``, which is now populated
-    automatically from Cineplex's ``showStartDateTimeUtc`` (see
+    Takes the **aware UTC** ``showtimes.showtime_at``, populated automatically
+    from Cineplex's ``showStartDateTimeUtc`` (see
     ``services/showtime_metadata.py``).  It stays NULL only for showtimes whose
-    metadata could not be resolved, which fall back to a flat 90 s.
+    metadata could not be resolved.
 
     Tiers::
 
-        None     ->  90    metadata unresolved — the old flat default
-        <= 0h    ->  -1    started — caller retires the showtime, see below
-        <= 2h    ->  30    carts are abandoned most often close to showtime
-        <= 6h    ->  60
-        <= 24h   ->  90
-        else     -> 300    far future — nothing changes today
+        None                 ->  poll_interval_sec       (60)
+        <= 0h                ->  -1   started — caller retires the showtime
+        <= poll_near_hours   ->  poll_interval_near_sec  (30)
+        else                 ->  poll_interval_sec       (60)
 
-    The 300 s far-future tier is what *pays* for the 30 s near-showtime tier.
-    Most watched showtimes are days out (people plan ahead), so moving that
-    majority from 90 s to 300 s more than offsets the showtimes inside two hours
-    now polling three times as often: net upstream volume drops by roughly a
-    third.  That matters because the Cineplex per-IP request budget, not CPU, is
-    this system's existential constraint (docs/scaling.md Finding 2).
+    **Why this is nearly flat.**  It used to fan out across five tiers
+    (30/60/90/300) on the theory that urgency scales with proximity to the
+    screening.  That was the wrong shape for how the product is actually used:
+    people watch screenings *days* out, so the overwhelming majority of
+    showtimes sat in the slowest tier being checked once every five minutes,
+    while close to half the request budget went to the sub-6-hour tiers where
+    almost nobody was waiting.  Cart abandonment happens continuously — a seat
+    freeing three days out is taken just as fast as one freeing tonight — so the
+    baseline is what determines whether users catch seats, and it is now the
+    thing the budget is spent on.
 
-    **-1 is now actionable, not advisory.**  Before Cineplex's own start time was
-    available this function could only ever guess, so callers clamped -1 up to
-    the 30 s floor and waited for the API's ``isPostShowtime`` flag to confirm —
-    which made a screening that had *already started* poll three times more often
-    than one that hadn't.  With an authoritative start time, -1 means "this
-    screening has begun" and the caller retires the showtime outright.
-    ``isPostShowtime`` remains the backstop for showtimes whose metadata never
-    resolved (``showtime_at IS NULL``), where this function still returns 90 and
-    can never return -1.
+    The one tier that survives is the near-showtime one: abandonment genuinely
+    does spike as a screening approaches, and it is cheap because only a small
+    fraction of showtimes are ever inside the window at a given moment.
+
+    **-1 is actionable, not advisory.**  Before Cineplex's own start time was
+    available this function could only guess, so callers clamped -1 up to the
+    floor and waited for the API's ``isPostShowtime`` flag to confirm — which
+    made a screening that had *already started* the most aggressively polled row
+    in the table.  With an authoritative start time, -1 means "this screening has
+    begun" and the caller retires the showtime outright.  ``isPostShowtime``
+    remains the backstop for showtimes whose metadata never resolved
+    (``showtime_at IS NULL``), where this function returns the baseline and can
+    never return -1.
     """
     if showtime_at is None:
-        return 90
+        # Indistinguishable from a far-future showtime as far as we know, so it
+        # gets the same service as one. Note this can never return -1, so these
+        # rows still depend on isPostShowtime to stop.
+        return settings.poll_interval_sec
     hours_until = (showtime_at - datetime.now(timezone.utc)).total_seconds() / 3600
     if hours_until <= 0:
         return -1
-    elif hours_until <= 2:
-        return 30
-    elif hours_until <= 6:
-        return 60
-    elif hours_until <= 24:
-        return 90
+    elif hours_until <= settings.poll_near_hours:
+        return settings.poll_interval_near_sec
     else:
-        return 300
+        return settings.poll_interval_sec
 
 
 # ---------------------------------------------------------------------------
@@ -529,7 +567,9 @@ async def _run_poll_cycle(r) -> None:
             continue
         if showtime.last_polled_at is not None:
             elapsed = (now - showtime.last_polled_at).total_seconds()
-            if elapsed < showtime.poll_interval_sec:
+            # POLL_DUE_SLACK_SEC is what stops every interval running one whole
+            # beat tick slow — see the constant for the arithmetic.
+            if elapsed < showtime.poll_interval_sec - POLL_DUE_SLACK_SEC:
                 continue  # Not due yet — skip silently
         due.append(showtime)
 
@@ -565,7 +605,22 @@ async def _run_poll_cycle(r) -> None:
         # propagates out to poll_seats() and triggers its Celery retry, matching
         # the old sequential behaviour. Expected Cineplex fetch failures are
         # already caught inside _poll_showtime and never reach here.
-        await asyncio.gather(*(_guarded(st) for st in due))
+        #
+        # wait_for bounds the whole dispatch (see CYCLE_BUDGET_SEC). Cancelling
+        # mid-flight is safe: each _poll_showtime owns its own session and
+        # transaction, so a cancelled one rolls back on context-manager exit and
+        # its showtime is simply retried next tick.
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*(_guarded(st) for st in due)),
+                timeout=CYCLE_BUDGET_SEC,
+            )
+        except asyncio.TimeoutError:
+            await log.awarning(
+                "poll_cycle_budget_exceeded",
+                budget_sec=CYCLE_BUDGET_SEC,
+                due=len(due),
+            )
 
     await log.ainfo(
         "poll_cycle_complete",
@@ -1112,9 +1167,9 @@ async def _send_notifications(jobs: list[_NotifyJob]) -> None:
 def poll_seats(self) -> None:
     """Check all active showtimes and poll those due for a refresh.
 
-    Called by Celery beat every 30 seconds.  The task skips showtimes
-    whose ``poll_interval_sec`` has not elapsed since ``last_polled_at``,
-    so beat can fire frequently without hammering Cineplex.
+    Called by Celery beat every ``settings.poll_beat_seconds``.  The task skips
+    showtimes whose ``poll_interval_sec`` has not elapsed since
+    ``last_polled_at``, so beat can fire frequently without hammering Cineplex.
     """
     try:
         asyncio.run(_poll_all_showtimes())
