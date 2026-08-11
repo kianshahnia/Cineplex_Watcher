@@ -21,15 +21,15 @@ Flow per poll cycle
 -------------------
 Steps 3–9 run per showtime with **bounded concurrency** (``POLL_CONCURRENCY``
 coroutines at a time, via an ``asyncio.Semaphore`` + ``asyncio.gather``) over a
-single shared keep-alive ``httpx.Client``, so a ~140-showtime cycle finishes in
-~10 s instead of ~60 s sequential while never bursting more than a handful of
-requests at Cineplex at once.
+single shared keep-alive ``httpx.AsyncClient``, so a cycle that would take
+minutes sequentially finishes in a few seconds, while never bursting more than a
+bounded number of requests at Cineplex at once.
 
 1. Load all active *watched* showtimes from the DB.
 2. Retire showtimes whose start time has passed (no upstream request), and skip
    showtimes that were polled recently (within their interval).
 3. Fetch the current seat availability from the Cineplex API on the shared
-   ``httpx.Client`` (sync, run in a thread pool via ``asyncio.to_thread``).
+   ``httpx.AsyncClient``.
 4. Diff against the previous availability snapshot stored in Redis.
 5. For every seat that changed:
    - Record a ``SeatEvent`` row in the DB.
@@ -180,23 +180,27 @@ def get_poll_interval(showtime_at: datetime | None) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Cineplex HTTP fetch (synchronous — used via asyncio.to_thread)
+# Cineplex HTTP fetch
 # ---------------------------------------------------------------------------
 
 
-def _fetch_availability_sync(
-    client: httpx.Client, theatre_id: int, showtime_id: int
+async def _fetch_availability(
+    client: httpx.AsyncClient, theatre_id: int, showtime_id: int
 ) -> dict:
-    """Fetch seat availability synchronously on the shared cycle client.
+    """Fetch seat availability on the shared per-cycle client.
 
-    Intended to be called via ``asyncio.to_thread`` so the event loop is
-    not blocked during network I/O.  ``httpx.Client`` is thread-safe, so the
-    same client is reused concurrently across the cycle's poll threads —
-    reusing keep-alive connections instead of a cold handshake per request.
+    Natively async, so a fetch occupies only its coroutine — no worker thread.
+    This is what lets ``POLL_CONCURRENCY`` rise past a handful: the previous
+    sync-client-plus-``asyncio.to_thread`` arrangement was capped by the default
+    executor's ``min(32, cpu + 4)`` threads, which is **6** on a 2-vCPU box, so
+    concurrency above ~5 queued on threads rather than on the network.
+
+    The client is shared across the cycle's coroutines, reusing keep-alive
+    connections instead of paying a cold TCP+TLS handshake per request.
     Raises ``httpx.HTTPStatusError`` on non-2xx responses.
     """
     url = f"{CINEPLEX_API_BASE}/theatre/{theatre_id}/showtime/{showtime_id}/seat-availability"
-    resp = client.get(url)
+    resp = await client.get(url)
     resp.raise_for_status()
     return resp.json()
 
@@ -535,12 +539,19 @@ async def _run_poll_cycle(r) -> None:
     # Poll due showtimes with bounded concurrency instead of strictly one at a
     # time. asyncio.Semaphore caps how many _poll_showtime coroutines fetch
     # upstream simultaneously (POLL_CONCURRENCY), and a single shared
-    # httpx.Client keeps connections warm across them. This is a pure
+    # AsyncClient keeps connections warm across them. This is a pure
     # performance change: each showtime is still polled exactly once, in
     # isolation (no two coroutines touch the same showtime row), so ordering
     # doesn't matter.
+    #
+    # The client is created HERE, inside the task, and not at module level. A
+    # module-level client would be constructed in the Celery *parent* process
+    # and its sockets inherited by every forked child — shared file descriptors
+    # across processes, which corrupts in-flight responses. Building it after
+    # the fork (inside asyncio.run) sidesteps that, and per-cycle reuse across
+    # ~150 requests is where essentially all of the handshake saving is anyway.
     sem = asyncio.Semaphore(POLL_CONCURRENCY)
-    with httpx.Client(
+    async with httpx.AsyncClient(
         headers={"User-Agent": _USER_AGENT},
         timeout=_HTTP_TIMEOUT,
         limits=_HTTP_LIMITS,
@@ -589,7 +600,7 @@ async def _ping_healthcheck() -> None:
         await log.awarning("healthcheck_ping_failed", error=str(exc))
 
 
-async def _poll_showtime(r, client: httpx.Client, showtime: Showtime) -> None:
+async def _poll_showtime(r, client: httpx.AsyncClient, showtime: Showtime) -> None:
     """Poll a single showtime: fetch → diff → persist → publish → notify."""
     await log.ainfo(
         "polling_showtime",
@@ -600,8 +611,7 @@ async def _poll_showtime(r, client: httpx.Client, showtime: Showtime) -> None:
 
     # --- 1. Fetch current availability from Cineplex (non-blocking) ---
     try:
-        availability: dict = await asyncio.to_thread(
-            _fetch_availability_sync,
+        availability: dict = await _fetch_availability(
             client,
             showtime.theatre_id,
             showtime.showtime_id,
