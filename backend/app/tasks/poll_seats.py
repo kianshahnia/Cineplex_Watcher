@@ -493,7 +493,11 @@ async def _poll_all_showtimes() -> None:
     try:
         token = await acquire_poll_lock(r)
         if token is None:
-            await log.ainfo("poll_cycle_skipped_locked")
+            # DEBUG: expected and self-correcting. A cycle bounded by
+            # CYCLE_BUDGET_SEC can hold the lock across many beat ticks during
+            # an upstream problem, and one line per skipped tick would bury the
+            # actual failure lines underneath it.
+            await log.adebug("poll_cycle_skipped_locked")
             return
         try:
             await _run_poll_cycle(r)
@@ -589,8 +593,10 @@ async def _run_poll_cycle(r) -> None:
         showtimes = list(result.scalars().all())
 
     # Count reflects only active showtimes that still have ≥1 active watch
-    # (zero-watch showtimes are filtered out by the query above).
-    await log.ainfo("poll_cycle_start", watched_showtimes=len(showtimes))
+    # (zero-watch showtimes are filtered out by the query above). DEBUG because
+    # poll_cycle_complete carries the same count plus the outcome and timing —
+    # one line per cycle is enough, and there are 8,640 cycles a day.
+    await log.adebug("poll_cycle_start", watched_showtimes=len(showtimes))
     cycle_start = time.monotonic()
 
     # Partition the loaded showtimes into three groups:
@@ -746,7 +752,11 @@ async def _poll_showtime(
     a WAF block presents as a large share of one cycle's fetches returning 403
     at once, which is invisible from inside any single showtime's poll.
     """
-    await log.ainfo(
+    # DEBUG, not INFO: one line per showtime per poll is ~1.3M lines a day at
+    # the current cadence, and it says nothing that showtime_polled below
+    # doesn't say afterwards with the outcome attached. Raise LOG_LEVEL=DEBUG
+    # to see the fetch-by-fetch trace.
+    await log.adebug(
         "polling_showtime",
         showtime_uuid=str(showtime.id),
         theatre_id=showtime.theatre_id,
@@ -1071,7 +1081,12 @@ async def _poll_showtime(
             celery.send_task, "tasks.send_notifications", args=[payload]
         )
 
-    await log.ainfo(
+    # INFO only when something actually moved. A poll that finds no change is
+    # the overwhelmingly common case and carries no information a cycle-level
+    # line doesn't already give; a poll that detects a seat flip or queues an
+    # alert is exactly what you go looking for in the logs afterwards.
+    emit = log.ainfo if (changed or notify_jobs) else log.adebug
+    await emit(
         "showtime_polled",
         showtime_uuid=str(showtime.id),
         total_seats=len(new_statuses),
