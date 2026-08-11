@@ -81,9 +81,11 @@ from app.services.redis_client import (
     SNAPSHOT_TTL_SEC,
     acquire_poll_lock,
     create_async_redis,
+    is_blocked,
     make_snapshot_key,
     publish_seat_event,
     release_poll_lock,
+    set_block_flag,
 )
 from app.tasks.celery_app import celery
 
@@ -437,6 +439,42 @@ class _NotifyJob:
 
 
 # ---------------------------------------------------------------------------
+# Cycle statistics / block canary
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _CycleStats:
+    """Per-cycle fetch tally, used to detect a Cineplex block.
+
+    Mutated in place by the dispatch wrapper rather than returned through
+    ``asyncio.gather``, deliberately: ``CYCLE_BUDGET_SEC`` can cancel the gather
+    part-way, and gathered return values are lost when that happens while a
+    mutated object still holds everything counted up to the cancellation.
+    """
+
+    polled: int = 0
+    failed: int = 0
+    failed_403: int = 0
+
+    @property
+    def fail_ratio(self) -> float:
+        return self.failed / self.polled if self.polled else 0.0
+
+    def block_suspected(self) -> bool:
+        """Does this cycle look like a WAF block rather than a bad day?
+
+        Requires a minimum sample as well as a ratio: three failures out of four
+        showtimes is noise, the same three out of a hundred is not. Both
+        thresholds are env-tunable.
+        """
+        return (
+            self.polled >= settings.cineplex_block_min_sample
+            and self.fail_ratio >= settings.cineplex_block_fail_ratio
+        )
+
+
+# ---------------------------------------------------------------------------
 # Main async polling orchestration
 # ---------------------------------------------------------------------------
 
@@ -528,6 +566,14 @@ async def _run_poll_cycle(r) -> None:
     watch is later created for such a showtime, polling resumes automatically on
     the next cycle (no row is deactivated, so nothing needs re-enabling).
     """
+    # Paused because a recent cycle looked like a Cineplex block. Returning here
+    # also skips the healthcheck ping at the end, so the dead-man's-switch keeps
+    # alerting for as long as we are actually blocked rather than going quiet
+    # after one bad cycle.
+    if await is_blocked(r):
+        await log.awarning("poll_cycle_skipped_blocked")
+        return
+
     async with _session_factory() as db:
         stmt = (
             select(Showtime)
@@ -591,6 +637,7 @@ async def _run_poll_cycle(r) -> None:
     # the fork (inside asyncio.run) sidesteps that, and per-cycle reuse across
     # ~150 requests is where essentially all of the handshake saving is anyway.
     sem = asyncio.Semaphore(POLL_CONCURRENCY)
+    stats = _CycleStats()
     async with httpx.AsyncClient(
         headers={"User-Agent": _USER_AGENT},
         timeout=_HTTP_TIMEOUT,
@@ -599,7 +646,14 @@ async def _run_poll_cycle(r) -> None:
 
         async def _guarded(st: Showtime) -> None:
             async with sem:
-                await _poll_showtime(r, client, st)
+                status = await _poll_showtime(r, client, st)
+            # Tallied here, into a shared object, so the numbers survive a
+            # CYCLE_BUDGET_SEC cancellation of the gather below.
+            stats.polled += 1
+            if status is not None:
+                stats.failed += 1
+                if status == 403:
+                    stats.failed_403 += 1
 
         # Plain gather (no return_exceptions): an unexpected error still
         # propagates out to poll_seats() and triggers its Celery retry, matching
@@ -625,10 +679,36 @@ async def _run_poll_cycle(r) -> None:
     await log.ainfo(
         "poll_cycle_complete",
         watched_showtimes=len(showtimes),
-        polled=len(due),
+        due=len(due),
+        polled=stats.polled,
+        failed=stats.failed,
+        failed_403=stats.failed_403,
         retired=len(passed),
         elapsed_sec=round(time.monotonic() - cycle_start, 1),
     )
+
+    # ---- Block canary ----
+    # A WAF block is invisible from inside any one showtime's poll: each just
+    # sees "a request failed", which is indistinguishable from an expired
+    # showtime or a blip. It only has a shape at cycle level — most of the
+    # fetches failing at once, typically 403. Before this, a block surfaced
+    # solely as cineplex_fetch_failed warnings that nobody reads, so we would
+    # have learned about it from users.
+    if stats.block_suspected():
+        await log.aerror(
+            "cineplex_block_suspected",
+            polled=stats.polled,
+            failed=stats.failed,
+            failed_403=stats.failed_403,
+            fail_ratio=round(stats.fail_ratio, 3),
+        )
+        if settings.cineplex_block_backoff_sec > 0:
+            await set_block_flag(r, settings.cineplex_block_backoff_sec)
+        # Deliberately no healthcheck ping: the dead-man's-switch is the alert
+        # channel that already exists and already reaches someone, so a block
+        # reuses it rather than needing new infrastructure. The ERROR line above
+        # is what disambiguates "blocked" from "worker died" once you look.
+        return
 
     # Dead-man's-switch: signal the external monitor that a full cycle
     # completed. Reached only if the polling above didn't raise, so a poller that
@@ -655,8 +735,17 @@ async def _ping_healthcheck() -> None:
         await log.awarning("healthcheck_ping_failed", error=str(exc))
 
 
-async def _poll_showtime(r, client: httpx.AsyncClient, showtime: Showtime) -> None:
-    """Poll a single showtime: fetch → diff → persist → publish → notify."""
+async def _poll_showtime(
+    r, client: httpx.AsyncClient, showtime: Showtime
+) -> int | None:
+    """Poll a single showtime: fetch → diff → persist → publish → notify.
+
+    Returns ``None`` if the fetch succeeded, or the failing HTTP status code if
+    it did not (``0`` for a connection error or timeout, which has no status).
+    The caller aggregates those into :class:`_CycleStats` for the block canary —
+    a WAF block presents as a large share of one cycle's fetches returning 403
+    at once, which is invisible from inside any single showtime's poll.
+    """
     await log.ainfo(
         "polling_showtime",
         showtime_uuid=str(showtime.id),
@@ -671,15 +760,28 @@ async def _poll_showtime(r, client: httpx.AsyncClient, showtime: Showtime) -> No
             showtime.theatre_id,
             showtime.showtime_id,
         )
+    except httpx.HTTPStatusError as exc:
+        # Upstream answered, but not with a 2xx. The status is the interesting
+        # part: a 403 across many showtimes at once is the WAF signature, while
+        # a 404 is just an expired showtime Cineplex has dropped.
+        status = exc.response.status_code
+        await log.awarning(
+            "cineplex_fetch_failed",
+            showtime_uuid=str(showtime.id),
+            status_code=status,
+            error=str(exc),
+        )
+        return status
     except Exception as exc:
-        # Transient Cineplex API error — log and skip this cycle.
+        # Timeout / connection error — no status code to report.
         # Per CLAUDE.md: "Don't mark the showtime as inactive."
         await log.awarning(
             "cineplex_fetch_failed",
             showtime_uuid=str(showtime.id),
+            status_code=None,
             error=str(exc),
         )
-        return
+        return 0
 
     new_statuses: dict[str, str] = availability.get("seatAvailabilities", {})
     is_post_showtime: bool = availability.get("isPostShowtime", False)

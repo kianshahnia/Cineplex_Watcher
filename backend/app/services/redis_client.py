@@ -135,6 +135,10 @@ async def publish_seat_event(
 
 POLL_LOCK_KEY = "lock:poll_seats"
 
+# Set by the poll cycle's canary when Cineplex appears to be blocking us; while
+# it exists the poller pauses. See set_block_flag / is_blocked below.
+BLOCK_FLAG_KEY = "cineplex:blocked"
+
 # The lock auto-expires after this many seconds so a worker that crashes
 # mid-cycle (without releasing) can't wedge polling forever. It MUST exceed the
 # worst-case cycle duration — otherwise the lock would lapse mid-cycle and let
@@ -169,6 +173,41 @@ async def acquire_poll_lock(r: aioredis.Redis) -> str | None:
     token = uuid.uuid4().hex
     acquired = await r.set(POLL_LOCK_KEY, token, nx=True, ex=POLL_LOCK_TTL_SEC)
     return token if acquired else None
+
+
+async def set_block_flag(r: aioredis.Redis, ttl_sec: int) -> None:
+    """Mark Cineplex as blocking us, for ``ttl_sec`` seconds.
+
+    Set by the poll cycle's canary when a large fraction of a cycle's fetches
+    fail at once. While it is set the poller skips cycles entirely: continuing
+    to fire the full request volume at a WAF that has just started refusing us
+    can deepen a block rather than riding it out, and none of those requests
+    would return usable seat data anyway.
+
+    Self-recovering by construction — the TTL *is* the retry timer, so there is
+    no unblock path to get wrong and no state left behind if the worker dies
+    mid-block. Same reasoning as the key-scrape cooldown in
+    ``services/cineplex_key.py``.
+    """
+    try:
+        await r.setex(BLOCK_FLAG_KEY, ttl_sec, "1")
+    except Exception as exc:  # pragma: no cover - defensive
+        await log.awarning("cineplex_block_flag_set_failed", error=str(exc))
+
+
+async def is_blocked(r: aioredis.Redis) -> bool:
+    """Is the poller currently paused because Cineplex appears to be blocking us?
+
+    **Fails open**: if Redis is unreachable this returns False and polling
+    continues. A monitoring signal must never be the thing that takes the
+    product dark — matching how every other Redis read in this codebase
+    degrades (metadata cooldowns, the key-scrape lock).
+    """
+    try:
+        return await r.exists(BLOCK_FLAG_KEY) > 0
+    except Exception as exc:  # pragma: no cover - defensive
+        await log.awarning("cineplex_block_flag_read_failed", error=str(exc))
+        return False
 
 
 async def release_poll_lock(r: aioredis.Redis, token: str) -> None:
