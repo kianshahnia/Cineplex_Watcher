@@ -17,15 +17,18 @@ export function Footer(): JSX.Element {
             Unaffiliated with Cineplex Entertainment. No ticket sales — this is
             a notification companion only.
           </p>
-          {/* The first link this footer has ever carried. `.metaDot` has been
-              sitting here unused for exactly this multi-item case — and this is
-              what keeps /contact reachable on a phone, where the TopBar hides
-              its own Contact link. */}
+          {/* `.metaDot` sits between every pair. This row is what keeps both
+              /contact and /privacy reachable on a phone, where the TopBar hides
+              its own Contact link and never carried a Privacy one. */}
           <div className={styles.meta}>
             <span className={styles.metaItem}>{year} Cinewatch</span>
             <span className={styles.metaDot} aria-hidden="true" />
             <Link className={styles.metaLink} href="/contact">
               Contact
+            </Link>
+            <span className={styles.metaDot} aria-hidden="true" />
+            <Link className={styles.metaLink} href="/privacy">
+              Privacy
             </Link>
           </div>
         </div>

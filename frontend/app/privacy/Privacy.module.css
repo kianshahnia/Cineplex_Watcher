@@ -1,0 +1,391 @@
+/* --- page shell --------------------------------------------------------- */
+
+.main {
+  padding-top: clamp(40px, 6vw, 80px);
+  padding-bottom: clamp(64px, 10vw, 128px);
+}
+
+/* --- masthead ----------------------------------------------------------- */
+
+/* Same idiom as /contact: kicker, title, one full-width rule. That rule is the
+   page's top structural line — there is no card on this page either. */
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: clamp(24px, 3vw, 34px);
+  border-bottom: 1px solid var(--hair);
+  margin-bottom: clamp(32px, 4vw, 48px);
+  animation: rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.kicker {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--brass);
+  width: fit-content;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(34px, 5vw, 60px);
+  line-height: 1.02;
+  letter-spacing: -0.015em;
+  color: var(--mist);
+  /* Required on every Fraunces display element >=28px. */
+  font-variation-settings: "opsz" 144;
+}
+
+.updated {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--silver-dim);
+}
+
+/*
+ * A measure cap, not a column layout. Legal prose is unreadable at 1280px, and
+ * the alternative — a sidebar holding the contents — would put a 14-item nav
+ * beside a document people reach once and read top to bottom.
+ */
+.lede,
+.summary,
+.toc,
+.doc,
+.fineprint {
+  max-width: 72ch;
+}
+
+/* --- body prose --------------------------------------------------------- */
+
+.lede,
+.prose {
+  font-family: var(--font-sans);
+  font-size: 15.5px;
+  line-height: 1.75;
+  color: var(--silver);
+}
+
+.lede p,
+.prose p {
+  margin: 0 0 18px;
+}
+
+.lede p:last-child,
+.prose p:last-child {
+  margin-bottom: 0;
+}
+
+.lede strong,
+.prose strong {
+  color: var(--platinum);
+  font-weight: 500;
+}
+
+.lede {
+  margin-bottom: clamp(40px, 5vw, 56px);
+  animation: rise 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.list {
+  margin: 0 0 18px;
+  padding-left: 22px;
+  list-style: none;
+}
+
+.list li {
+  position: relative;
+  margin-bottom: 10px;
+}
+
+/* A hairline dash rather than a disc — the same restraint the rest of the app
+   shows with bullets, and it sits better against a serif-headed document. */
+.list li::before {
+  content: "";
+  position: absolute;
+  left: -22px;
+  top: 0.85em;
+  width: 8px;
+  height: 1px;
+  background: var(--hair-brass);
+}
+
+.list li:last-child {
+  margin-bottom: 0;
+}
+
+.link {
+  color: var(--platinum);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--hair-brass);
+  transition:
+    color 180ms ease,
+    text-decoration-color 180ms ease;
+}
+
+.link:hover {
+  color: var(--brass-soft);
+  text-decoration-color: var(--brass);
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(214, 219, 228, 0.06);
+  border: 1px solid var(--hair);
+  color: var(--platinum);
+}
+
+/* --- "In short" callout ------------------------------------------------- */
+
+/*
+ * The source document sets these lines in bold italic. Italics are banned in
+ * this app (2026-06-05 cleanup), so the emphasis is carried by a mono tag and a
+ * brass edge instead — the same accent-bar-and-wash treatment the contact
+ * page's status blocks use, with no surrounding border.
+ */
+.inShort {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  margin: 0 0 20px;
+  padding: 12px 16px;
+  border-left: 2px solid var(--brass-dim);
+  border-radius: 0 4px 4px 0;
+  background: rgba(200, 168, 107, 0.04);
+  color: var(--platinum);
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+
+.inShortTag {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--brass);
+}
+
+/* --- summary of key points ---------------------------------------------- */
+
+.summary,
+.toc {
+  margin-bottom: clamp(40px, 5vw, 56px);
+  padding-top: clamp(24px, 3vw, 32px);
+  border-top: 1px solid var(--hair);
+}
+
+.blockHead {
+  margin: 0 0 10px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--silver-dim);
+}
+
+.blockNote {
+  margin: 0 0 24px;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--silver-dim);
+}
+
+.summaryList {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.summaryItem {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.summaryQ {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 17px;
+  line-height: 1.3;
+  color: var(--mist);
+}
+
+.summaryA {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--silver);
+}
+
+.summaryA strong {
+  color: var(--platinum);
+  font-weight: 500;
+}
+
+/* --- table of contents -------------------------------------------------- */
+
+.tocList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 28px;
+  /* The counter comes from the SECTIONS index, not from `list-style`, so the
+     numeral and the section heading are guaranteed to be the same number. */
+  counter-reset: none;
+}
+
+/* `min-width: 0` is load-bearing on a grid child: without it a long section
+   title refuses to wrap and blows the two columns past the measure cap. */
+.tocItem {
+  min-width: 0;
+}
+
+.tocLink {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  padding: 7px 0;
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: border-color 180ms ease;
+}
+
+.tocLink:hover {
+  border-bottom-color: var(--hair-brass);
+}
+
+.tocNum {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--brass-dim);
+  font-variant-numeric: tabular-nums;
+  transition: color 180ms ease;
+}
+
+.tocLink:hover .tocNum {
+  color: var(--brass);
+}
+
+.tocText {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--silver);
+  transition: color 180ms ease;
+}
+
+.tocLink:hover .tocText {
+  color: var(--mist);
+}
+
+/* --- the document ------------------------------------------------------- */
+
+.section {
+  padding-top: clamp(36px, 4.5vw, 52px);
+  border-top: 1px solid var(--hair);
+  /* Clears the sticky TopBar so a jumped-to heading is not hidden under it.
+     `--topbar-h` plus breathing room. */
+  scroll-margin-top: calc(var(--topbar-h) + 24px);
+}
+
+.section + .section {
+  margin-top: clamp(36px, 4.5vw, 52px);
+}
+
+.sectionHead {
+  display: flex;
+  gap: 16px;
+  align-items: baseline;
+  margin: 0 0 20px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(21px, 2.6vw, 27px);
+  line-height: 1.18;
+  letter-spacing: -0.01em;
+  color: var(--mist);
+}
+
+.sectionNum {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--brass);
+  font-variant-numeric: tabular-nums;
+  /* Baseline-aligning a 11px mono numeral against a 27px serif heading leaves
+     it sitting low; this lifts it onto the cap line. */
+  position: relative;
+  top: -0.35em;
+}
+
+.subhead {
+  margin: 26px 0 14px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--silver-dim);
+}
+
+.subhead:first-child {
+  margin-top: 0;
+}
+
+/* --- fineprint ---------------------------------------------------------- */
+
+.fineprint {
+  margin: clamp(48px, 6vw, 72px) 0 0;
+  padding-top: 24px;
+  border-top: 1px solid var(--hair);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--silver-deep);
+}
+
+.fineprint .link {
+  color: var(--silver-dim);
+}
+
+/* --- responsive --------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .tocList {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .sectionHead {
+    gap: 12px;
+    align-items: flex-start;
+  }
+  .sectionNum {
+    top: 0.25em;
+  }
+  .inShort {
+    flex-direction: column;
+    gap: 6px;
+  }
+}
