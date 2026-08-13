@@ -64,6 +64,26 @@
   height: 4px;
   border-radius: 50%;
   background: var(--hair-brass);
+  flex-shrink: 0;
+}
+
+/* `.metaItem` at rest, so the row reads as one run of metadata; the underline
+   on hover is what says it's a link. */
+.metaLink {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--silver-dim);
+  text-decoration: none;
+  transition: color 200ms ease;
+}
+
+.metaLink:hover {
+  color: var(--platinum);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--hair-brass);
 }
 
 @media (max-width: 720px) {

@@ -1,0 +1,87 @@
+/*
+ * AuditoriumColumn — the seat-wake animation.
+ *
+ * The keyframes live here rather than in globals.css: CSS Modules scopes
+ * keyframe names, and this animation has exactly one consumer. globals.css is
+ * for motion that more than one component shares (`brassPulse`, `liveDot`).
+ */
+
+.column {
+  display: block;
+  /*
+   * The parent establishes the box — on /contact that is the `.rail` grid
+   * column, stretched to the full height of the form beside it. With
+   * `preserveAspectRatio="xMidYMid meet"` the column fits inside whichever
+   * dimension binds and centres itself in the other. At the rail's proportions
+   * width is normally the binding one, so the graphic is as wide as the rail
+   * allows and vertically centred.
+   */
+  width: 100%;
+  height: 100%;
+}
+
+/*
+ * One lit seat at a time, travelling.
+ *
+ * The lit window is 20% of the cycle and the per-seat `animation-delay` step is
+ * exactly one fifth of the duration (2.2s of 11s — see WAKE_STEP), so a seat is
+ * fully dark by the moment the next one starts to rise. That equality is what
+ * makes "exactly one seat is lit" true rather than approximately true; widening
+ * the window past 20% would crossfade two seats, and shortening the delay step
+ * would too.
+ *
+ * `fill-opacity`, not `opacity`, because the animated rect is stacked on a
+ * permanent `--silver-deep` seat: fading the fill lets the seat underneath show
+ * through, so a dark phase is a seat and not a gap.
+ *
+ * **No glow.** This carried a `drop-shadow` in brass; it was removed along with
+ * the screen and its light spill, because a graphic sitting beside a form
+ * should not be the brightest thing on the page. Brass on `--silver-deep` is
+ * already high contrast and the fill alone reads clearly. One line to restore
+ * if it is ever missed — but restore it deliberately, not by habit.
+ */
+.wake {
+  fill-opacity: 0;
+  animation-name: seatWake;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-iteration-count: infinite;
+}
+
+@keyframes seatWake {
+  0% {
+    fill-opacity: 0;
+  }
+  4% {
+    fill-opacity: 1;
+  }
+  14% {
+    fill-opacity: 1;
+  }
+  20% {
+    fill-opacity: 0;
+  }
+  100% {
+    fill-opacity: 0;
+  }
+}
+
+/*
+ * Reduced motion needs an explicit escape, and it is not optional here.
+ *
+ * globals.css forces `animation-duration: 0.001ms !important` and
+ * `animation-iteration-count: 1 !important` on every element. Applied to the
+ * rule above, every brass rect would land instantly on the 100% keyframe —
+ * `fill-opacity: 0` — and the column would go completely dark, losing the only
+ * brass in the graphic.
+ *
+ * `animation-name` is not one of the properties that rule overrides, so
+ * cancelling the animation by name wins and the reduced-motion version is
+ * simply a few statically lit seats. Removing this block does not degrade the
+ * graphic; it breaks it.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .wake {
+    animation-name: none;
+    fill-opacity: 1;
+  }
+}

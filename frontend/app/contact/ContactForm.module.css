@@ -1,0 +1,413 @@
+/* --- page shell (shared with page.tsx, like Dashboard.module.css) -------- */
+
+.main {
+  padding-top: clamp(40px, 6vw, 80px);
+  padding-bottom: clamp(64px, 10vw, 128px);
+}
+
+/* --- masthead ----------------------------------------------------------- */
+
+/* The rule under the header is the page's only structural line now that there
+   is no card. Same idiom as UrlInputCard's `.head` masthead row. */
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: clamp(24px, 3vw, 34px);
+  border-bottom: 1px solid var(--hair);
+  margin-bottom: clamp(40px, 6vw, 64px);
+  animation: rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Deliberately no `border-bottom` of its own — the `.head` rule below carries
+   that job, and two stacked hairlines under a two-word label is noise. */
+.kicker {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--brass);
+  width: fit-content;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(34px, 5vw, 60px);
+  line-height: 1.02;
+  letter-spacing: -0.015em;
+  color: var(--mist);
+  /* Required on every Fraunces display element >=28px; without it the variable
+     font falls back to a small-text optical size and reads as generic. */
+  font-variation-settings: "opsz" 144;
+}
+
+/* --- layout ------------------------------------------------------------- */
+
+/* No card. No background, no border, no shadow, no padding — the form sits on
+   the page. The brass card hairline has nowhere to live without a card; the
+   `.head` rule above replaced it. Do not reattach it here. */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 132px);
+  gap: clamp(36px, 5vw, 80px);
+  align-items: stretch;
+  animation: rise 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.formCol {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The divider idiom from UrlInputCard: a border on the column itself, not a
+   gutter rule element. `--hair` rather than `--hair-strong` — the field rules
+   are the strong lines on this page and the rail must sit behind them. */
+.rail {
+  min-width: 0;
+  padding-left: clamp(24px, 3vw, 44px);
+  border-left: 1px solid var(--hair);
+}
+
+/* --- ruled rows --------------------------------------------------------- */
+
+.form {
+  display: flex;
+  flex-direction: column;
+}
+
+/*
+ * One field = one ruled row: `LABEL │ input` sitting on a hairline. This
+ * replaces the bordered `.field` box used elsewhere in the app, because three
+ * stacked boxes on a bare page read as a generic contact form — and because a
+ * box does not survive being 800px wide, whereas a rule does.
+ */
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 58px;
+}
+
+/* The rule, as a pseudo-element so the markup stays free of spacer spans. */
+.row::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--hair-strong);
+  transition: background 220ms ease;
+}
+
+/*
+ * Focus lives on the row, because the house convention sets `outline: 0` on
+ * inputs — so these two changes ARE the focus affordance. Keep both: against a
+ * hairline, either one alone is too quiet to notice.
+ */
+.row:focus-within::after {
+  background: var(--platinum);
+}
+
+.row:focus-within .rowLabel {
+  color: var(--brass);
+}
+
+/* The fixed width is load-bearing: it is what vertically aligns the three
+   ticks, and that alignment is what makes the stack read as a ruled form
+   rather than three unrelated lines. */
+.rowLabel {
+  width: 88px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--silver-dim);
+  transition: color 220ms ease;
+}
+
+/* The house signature — it survives the unboxing. */
+.rowTick {
+  width: 1px;
+  height: 18px;
+  margin: 0 18px;
+  background: var(--hair-strong);
+  flex-shrink: 0;
+}
+
+.rowInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--mist);
+  font-family: var(--font-sans);
+  font-size: 15.5px;
+}
+
+.rowInput::placeholder {
+  color: var(--silver-dim);
+}
+
+/* --- select ------------------------------------------------------------- */
+
+.selectWrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 100%;
+  padding: 0 30px 0 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--mist);
+  font-family: var(--font-sans);
+  font-size: 15.5px;
+  cursor: pointer;
+}
+
+/* Until a topic is chosen the control is showing a placeholder, so it should
+   read like one — same colour as `.rowInput::placeholder`. */
+.selectUnset {
+  color: var(--silver-dim);
+}
+
+/* The popup itself is OS-drawn; this is as far as styling reaches. */
+.select option {
+  background: var(--midnight);
+  color: var(--platinum);
+}
+
+.selectChevron {
+  position: absolute;
+  right: 4px;
+  top: 42%; /* the ⌄ glyph sits low in its own box — deliberate, not a typo */
+  transform: translateY(-50%);
+  font-size: 13px;
+  line-height: 1;
+  color: var(--silver-deep);
+  pointer-events: none;
+}
+
+/* --- message ------------------------------------------------------------ */
+
+/*
+ * Label row, rule, textarea, rule. The closing rule and the focus state live
+ * here rather than on `.row`, because focus lands on the <textarea> — which is
+ * a SIBLING of the label row, so `.row:focus-within` cannot match it.
+ */
+.messageField {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-bottom: 1px solid var(--hair-strong);
+  transition: border-color 220ms ease;
+}
+
+.messageField:focus-within {
+  border-bottom-color: var(--platinum);
+}
+
+.messageField:focus-within .row::after {
+  background: var(--platinum);
+}
+
+.messageField:focus-within .rowLabel {
+  color: var(--brass);
+}
+
+.counter {
+  margin-left: auto;
+  padding-left: 16px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--silver-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.counterOver {
+  color: #d97676;
+}
+
+/*
+ * globals.css resets `button` and `input` fonts but NOT `textarea`, so these
+ * longhands are load-bearing — without them it renders in the UA default.
+ *
+ * Flush left with the label column, not indented to the input column: a 125px
+ * left gutter on a multi-line writing area looks like a mistake.
+ */
+.textarea {
+  width: 100%;
+  min-height: 200px;
+  padding: 18px 0 20px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--mist);
+  font-family: var(--font-sans);
+  font-size: 15.5px;
+  line-height: 1.65;
+  resize: vertical;
+}
+
+.textarea::placeholder {
+  color: var(--silver-dim);
+}
+
+/* --- honeypot ----------------------------------------------------------- */
+
+/* Off-screen rather than `display: none` — some bots skip hidden fields but
+   fill anything they can reach in the DOM. `tabIndex={-1}` keeps it out of the
+   tab order, which is also what makes `aria-hidden` here legitimate. */
+.honeypot {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* --- actions ------------------------------------------------------------ */
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 32px;
+}
+
+/* Filled, unlike EmailLoginCard's outlined CTA: this is the page's single
+   primary action, the same rule that makes UrlInputCard's button filled. */
+.submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 30px;
+  background: var(--platinum);
+  color: var(--ink);
+  border: 1px solid var(--platinum);
+  border-radius: 6px;
+  font-family: var(--font-sans);
+  font-weight: 500;
+  font-size: 13.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.35) inset;
+  transition:
+    background 200ms ease,
+    box-shadow 220ms ease,
+    opacity 200ms ease,
+    transform 120ms ease;
+}
+
+.submit:hover:not([aria-disabled="true"]) {
+  background: var(--mist);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.5) inset,
+    0 0 0 4px var(--brass-glow);
+}
+
+.submit:hover:not([aria-disabled="true"]) .submitArrow {
+  transform: translateX(3px);
+}
+
+.submit:active:not([aria-disabled="true"]) {
+  transform: translateY(1px);
+}
+
+/*
+ * `aria-disabled`, not the `disabled` attribute — see the comment on the button
+ * in ContactForm.tsx. It looks identical, but the button still receives events,
+ * so a tap on a phone can explain itself instead of doing nothing.
+ */
+.submit[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.submitArrow {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  transition: transform 200ms ease;
+}
+
+/* --- status messages ---------------------------------------------------- */
+
+/* An accent bar and a wash, no surrounding border: with the card gone these
+   would otherwise be the only rectangles on the page. */
+.success,
+.error {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-top: 24px;
+  padding: 14px 18px;
+  border-radius: 0 4px 4px 0;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--platinum);
+}
+
+.success {
+  border-left: 2px solid var(--brass);
+  background: rgba(200, 168, 107, 0.05);
+}
+
+.error {
+  border-left: 2px solid #d97676;
+  background: rgba(216, 102, 102, 0.05);
+}
+
+.statusTag,
+.errorTag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.statusTag { color: var(--brass); }
+.errorTag  { color: #d97676; }
+
+/* --- responsive --------------------------------------------------------- */
+
+/* A contact form on a phone is a form. The graphic is decoration and goes. */
+@media (max-width: 880px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+  .rail {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .rowLabel { width: 72px; }
+  .rowTick { margin: 0 14px; }
+  .submit { width: 100%; justify-content: center; }
+}

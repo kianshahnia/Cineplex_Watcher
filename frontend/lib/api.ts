@@ -491,6 +491,41 @@ export function fanoutWatches(args: {
   }).then((d) => d.results);
 }
 
+// --- Contact form ---------------------------------------------------------
+
+export interface ContactResult {
+  /** Written confirmation copy from the backend — render it verbatim. */
+  message: string;
+}
+
+/**
+ * Send a message to the site owner. Open to anyone; the backend attaches the
+ * account from the session cookie when there is one.
+ *
+ * A resolved promise means the message is not lost — the backend's contract is
+ * "the row was stored OR the notify email was accepted", so a partial failure
+ * upstream still comes back as success and does not need surfacing.
+ *
+ * Two throw cases worth handling in the UI, both because `main.py` registers no
+ * `HTTPException` handler and so neither carries the `{data, error}` envelope
+ * `ApiError` reads its message from:
+ *   - `status === 429` — one of the two rate limits (10/hour per IP, 3/hour per
+ *     email). `err.message` is `Request failed (429 …)`, so map it to copy.
+ *   - `status === 422` — a field the guard in `lib/contact.ts` should have
+ *     caught first. Same raw-message problem.
+ *
+ * `website` is the honeypot: hidden from real users, always posted, and a
+ * non-empty value gets the ordinary success response with nothing stored.
+ */
+export function sendContactMessage(args: {
+  email: string;
+  topic: string;
+  message: string;
+  website?: string;
+}): Promise<ContactResult> {
+  return api<ContactResult>("/contact", { method: "POST", body: args });
+}
+
 // --- Sign out -------------------------------------------------------------
 
 export function logout(): Promise<{ message: string }> {
