@@ -16,7 +16,7 @@ without querying the Cineplex API a second time.
 
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import redis.asyncio as aioredis
 import structlog
@@ -208,6 +208,127 @@ async def is_blocked(r: aioredis.Redis) -> bool:
     except Exception as exc:  # pragma: no cover - defensive
         await log.awarning("cineplex_block_flag_read_failed", error=str(exc))
         return False
+
+
+# ---------------------------------------------------------------------------
+# Adjacent-seat block alerts — per-watch re-alert ladder
+# ---------------------------------------------------------------------------
+#
+# A block alert fires on a *state crossing* with exactly one poll of memory (see
+# services/seat_groups.py), and nothing else on that path dedupes: unlike the
+# per-seat pipeline, it never consults ``watched_seats.notified_at``. So every
+# time one of the watched seats is toggled in Cineplex's seat picker and let go,
+# the block re-forms and the identical email goes out again — one user received
+# ~25 copies of the same "3 together (A14-A12)" alert in three hours
+# (docs/bugs.md #17). Measured live, those toggle cycles run 30 s to ~3 min.
+#
+# The rule this imposes: **the first alert for a watch is always immediate**, so
+# a block opening can never be missed or delayed. Repeats have to wait, and wait
+# longer each time — the news value of "those same seats are open again" drops
+# off a cliff after the first message.
+#
+# Keyed on the WATCH, not on the block's seat set. The live probe settles this:
+# the churn produced different seat sets minutes apart (J17+J18, then A13+A14),
+# so a per-signature key would leak most of the spam straight through. The cost —
+# a genuinely different block opening mid-cooldown goes unmentioned — is bought
+# back by the caller reporting *every* currently-open qualifying block when an
+# alert does fire, not just the newly-crossed one.
+
+BLOCK_ALERT_KEY_PREFIX = "blockalert:"
+
+# How long the ladder state itself survives. Refreshed on every alert, so it
+# tracks "time since the last alert for this watch" — a watch that goes quiet for
+# a full day starts again at rung one, which is the right reset: a block opening
+# 24 h after the last one is genuinely news.
+BLOCK_ALERT_STATE_TTL_SEC = 24 * 3600
+
+
+def block_realert_ladder() -> list[int]:
+    """Parse ``settings.block_realert_ladder_sec`` into a list of gaps in seconds.
+
+    Comma-separated in .env so it can be retuned with a worker restart and no
+    rebuild, matching the ADMIN_EMAILS / CORS_ORIGINS convention. Junk entries and
+    negatives are dropped rather than raising — a malformed knob must not take
+    the poller down, and an empty result simply disables the ladder (every alert
+    allowed, the pre-fix behaviour).
+    """
+    gaps: list[int] = []
+    for part in (settings.block_realert_ladder_sec or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            value = int(part)
+        except ValueError:
+            continue
+        if value > 0:
+            gaps.append(value)
+    return gaps
+
+
+async def claim_block_alert(r: aioredis.Redis, watch_id: str) -> bool:
+    """May this watch send a block alert right now? Records it if so.
+
+    Returns True to send (and advances the watch one rung up the ladder), False
+    to suppress. The first call for a watch always returns True.
+
+    **Fails open** — a Redis outage means the alert goes out. Every other Redis
+    read in this codebase degrades that way, and for a notification system a
+    duplicate is a much cheaper failure than a miss.
+
+    No compare-and-set is needed despite the read-then-write: the poll cycle is
+    single-flight (:func:`acquire_poll_lock`), each showtime is polled by exactly
+    one coroutine within it, and a watch belongs to exactly one showtime — so no
+    two callers ever hold the same ``watch_id`` at once.
+    """
+    ladder = block_realert_ladder()
+    if not ladder:
+        return True  # Ladder disabled — restore the unthrottled behaviour.
+
+    key = f"{BLOCK_ALERT_KEY_PREFIX}{watch_id}"
+    now = datetime.now(timezone.utc)
+
+    level = 0
+    try:
+        raw = await r.get(key)
+    except Exception as exc:  # pragma: no cover - defensive
+        await log.awarning("block_alert_state_read_failed", error=str(exc))
+        return True
+
+    if raw:
+        try:
+            state = json.loads(raw)
+            next_at = datetime.fromisoformat(state["next_at"])
+            level = int(state["level"])
+        except (ValueError, TypeError, KeyError):
+            # Corrupt payload (hand-edited, or written by an older release).
+            # Treat it as no state rather than raising inside the poll cycle.
+            await log.awarning("block_alert_state_corrupt", watch_uuid=watch_id)
+        else:
+            if now < next_at:
+                await log.ainfo(
+                    "block_alert_suppressed",
+                    watch_uuid=watch_id,
+                    level=level,
+                    next_at=state["next_at"],
+                )
+                return False
+
+    # Allowed. The gap that now applies is the one for the rung we just used;
+    # the last entry repeats forever.
+    gap = ladder[min(level, len(ladder) - 1)]
+    payload = json.dumps(
+        {
+            "level": level + 1,
+            "next_at": (now + timedelta(seconds=gap)).isoformat(),
+        }
+    )
+    try:
+        await r.setex(key, BLOCK_ALERT_STATE_TTL_SEC, payload)
+    except Exception as exc:  # pragma: no cover - defensive
+        # The alert still goes out; we just may not throttle the next one.
+        await log.awarning("block_alert_state_write_failed", error=str(exc))
+    return True
 
 
 async def release_poll_lock(r: aioredis.Redis, token: str) -> None:

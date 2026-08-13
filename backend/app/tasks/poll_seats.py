@@ -80,6 +80,7 @@ from app.services import seat_groups
 from app.services.redis_client import (
     SNAPSHOT_TTL_SEC,
     acquire_poll_lock,
+    claim_block_alert,
     create_async_redis,
     is_blocked,
     make_snapshot_key,
@@ -954,17 +955,42 @@ async def _poll_showtime(
                     # Deliberately reads the *whole* current availability map, not
                     # just this poll's changes: a block completed by a seat that
                     # opened four polls ago is exactly the case the per-seat path
-                    # cannot express. Dedup is the prev-vs-new crossing inside
+                    # cannot express. Detection is the prev-vs-new crossing inside
                     # find_new_blocks, so `notified_at` is not consulted here —
                     # that is what lets a block that broke and re-formed alert
                     # again, which is the point of the feature.
-                    blocks = seat_groups.find_new_blocks(
+                    tracked_keys = set(tracked)
+                    crossed = seat_groups.find_new_blocks(
                         benches,
-                        set(tracked),
+                        tracked_keys,
                         prev_statuses,
                         new_statuses,
                         group_size,
                     )
+
+                    # ...but a crossing on its own is far too loose to send on.
+                    # Seats get toggled in Cineplex's picker and released on a
+                    # 30 s - 3 min cycle, and each release re-forms the block, so
+                    # the unthrottled version of this sent one user ~25 copies of
+                    # the same alert in three hours (docs/bugs.md #17). The ladder
+                    # always lets the FIRST alert for a watch through untouched —
+                    # a block opening is never missed or delayed — and makes each
+                    # repeat wait longer than the last.
+                    blocks: list[list[str]] = []
+                    if crossed and await claim_block_alert(r, str(watch.id)):
+                        # What the message says is a different question from
+                        # whether to send it: report every qualifying block open
+                        # right now, not just the one that happened to cross this
+                        # poll. Because the ladder is keyed on the watch, a second
+                        # block that opened during a cooldown would otherwise never
+                        # be mentioned at all.
+                        blocks = seat_groups.find_open_blocks(
+                            benches,
+                            tracked_keys,
+                            new_statuses,
+                            group_size,
+                        )
+
                     for block in blocks:
                         for seat_key in block:
                             ws_row = tracked.get(seat_key)

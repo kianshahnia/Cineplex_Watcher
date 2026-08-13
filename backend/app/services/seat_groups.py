@@ -239,6 +239,35 @@ def find_new_blocks(
     return found
 
 
+def find_open_blocks(
+    benches: Iterable[list[str]],
+    tracked: frozenset[str] | set[str],
+    statuses: dict[str, str],
+    min_size: int,
+) -> list[list[str]]:
+    """Every block currently at least ``min_size`` seats, as ordered seat-key lists.
+
+    The same rule as :func:`find_new_blocks` with the prev-vs-new crossing removed:
+    a snapshot of what is bookable *right now*, rather than what just changed.
+
+    This is what an alert actually reports. The crossing decides *whether* to
+    write to the user; this decides *what the message says*. They differ because
+    the re-alert ladder (``services/redis_client.claim_block_alert``) is keyed on
+    the watch rather than on a seat set, so a second block that opened during a
+    cooldown never got its own message — listing everything open at send time is
+    what stops that becoming a block the user is never told about.
+    """
+    if min_size < 2:
+        return []
+
+    found: list[list[str]] = []
+    for bench in benches:
+        for start, end in _block_spans(bench, tracked, statuses):
+            if end - start + 1 >= min_size:
+                found.append(bench[start : end + 1])
+    return found
+
+
 def max_possible_block(
     benches: Iterable[list[str]],
     tracked: frozenset[str] | set[str],

@@ -134,6 +134,29 @@ class Settings(BaseSettings):
     poll_concurrency: int = 20
 
     # ------------------------------------------------------------------
+    # Adjacent-seat block alerts — re-alert ladder
+    # ------------------------------------------------------------------
+    # How long a *repeat* alert about the same watch must wait, as a ladder of
+    # gaps in seconds: the first entry is the gap after the 1st alert, the second
+    # after the 2nd, and the last entry repeats forever.
+    #
+    # The first alert for a watch is ALWAYS immediate — this only throttles
+    # repeats, so a block opening can never be missed or delayed.
+    #
+    # Why it exists (docs/bugs.md #17): a block alert fires on a state crossing
+    # with one poll of memory, so every time a watched seat is toggled in
+    # Cineplex's seat picker and released the block "re-forms" and the identical
+    # email goes out again. Measured live 2026-08-13, those cycles run 30 s to
+    # ~3 min — far faster than the 5-10 min cart window CLAUDE.md documents — and
+    # one user received ~25 identical emails in three hours. This ladder makes
+    # that four.
+    #
+    # Comma-separated so it can be retuned in .env with a worker restart, no
+    # rebuild — same convention as ADMIN_EMAILS / CORS_ORIGINS. Set to "0" (or
+    # blank) to disable the ladder and restore the old unthrottled behaviour.
+    block_realert_ladder_sec: str = "1200,3600,14400"
+
+    # ------------------------------------------------------------------
     # Cineplex block canary
     # ------------------------------------------------------------------
     # A WAF block looks like a high proportion of a cycle's fetches failing at
