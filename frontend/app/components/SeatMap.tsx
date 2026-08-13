@@ -36,9 +36,27 @@
  * compete: **fill** carries what the seat *is* (a seat / free / watched), and
  * **stroke** carries what you or the room did to it (picked / accessible /
  * unknown). That is why a free accessible seat can read as both.
+ *
+ * Sizing and zoom (frontend_issues #10):
+ * - The map **fits its container by default**, purely through the cascade — the
+ *   whole auditorium is visible on a phone with no horizontal overflow, and no
+ *   post-hydration snap, because nothing is measured in JS. On a desktop card
+ *   wider than the auditorium it caps at natural size and centres: a no-op.
+ * - Zoom is one inherited CSS variable (`--zoom`, 1 → MAX_ZOOM) scaling the
+ *   canvas *inside* a fixed-height window, so zooming never reflows the page.
+ * - Pan is native scroll, which buys momentum, wheel, scrollbars and keyboard
+ *   for free. At rest there is nothing to scroll, so one finger scrolls the
+ *   page; once zoomed the same drag pans the map.
+ * - Pinch (and ctrl+wheel / trackpad pinch) is ours — see the effect below.
+ *   Deliberately **no double-tap-to-zoom**: a tap toggles a seat here, so a
+ *   double tap would fire two toggles before the zoom.
  */
 import {
+  useCallback,
+  useEffect,
   useRef,
+  useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -75,6 +93,20 @@ const ROW_HIT_W = 46;
 // Pointer must travel this many px before a press becomes a drag-paint (rather
 // than a click). Keeps a slightly-shaky single click from painting two seats.
 const DRAG_THRESHOLD_PX = 4;
+
+// Zoom is relative to *fit*, not to natural size. 3× a phone-width fit lands a
+// seat at ~28px — larger than the 22px it gets on desktop — so this is plenty.
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 3;
+const ZOOM_STEP = 0.5;
+// Trailing commit for continuous gestures (wheel): the buttons' labels and
+// disabled states live in React state, but writing it per frame would re-render
+// ~260 <rect>s. Gestures write the DOM directly and settle into state after.
+const ZOOM_COMMIT_MS = 140;
+// A pinch can synthesize a trailing tap on whatever a finger was over. The
+// suppression flag is normally consumed by that tap; this is the escape hatch
+// for when no tap follows, so it can't swallow the next real one.
+const PINCH_CLICK_GUARD_MS = 350;
 
 interface RowGeo {
   row: RowDetail;
@@ -193,7 +225,7 @@ export function SeatMap({
   );
 
   // --- drag-paint plumbing ----------------------------------------------
-  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<DragState | null>(null);
   // Set when a real drag ends so the trailing synthetic `click` on the seat
   // under the pointer doesn't toggle it back. Consumed by handleSeatClick.
@@ -226,7 +258,7 @@ export function SeatMap({
     };
     // NOTE: pointer capture is deliberately NOT taken here. Capturing on
     // pointerdown makes the browser dispatch the trailing `click` on the
-    // capturing element (the scroller) instead of the seat <rect>, so a plain
+    // capturing element (the viewport) instead of the seat <rect>, so a plain
     // click would never reach the rect's onClick. We only capture once a real
     // drag starts (in handlePointerMove), which leaves a pure click untouched.
   };
@@ -243,7 +275,7 @@ export function SeatMap({
       // keeps a pure click's `click` event on the seat rect. Capture does not
       // affect elementFromPoint hit-testing below.
       try {
-        scrollerRef.current?.setPointerCapture(drag.pointerId);
+        viewportRef.current?.setPointerCapture(drag.pointerId);
       } catch {
         // capture can throw if the pointer is already gone — ignore
       }
@@ -258,7 +290,7 @@ export function SeatMap({
     if (!drag || e.pointerId !== drag.pointerId) return;
     if (drag.started) suppressClickRef.current = true;
     try {
-      scrollerRef.current?.releasePointerCapture(e.pointerId);
+      viewportRef.current?.releasePointerCapture(e.pointerId);
     } catch {
       // ignore
     }
@@ -272,6 +304,172 @@ export function SeatMap({
       return;
     }
     onSeatPaint?.(seat.id, !(selectedIds?.has(seat.id) ?? false));
+  };
+
+  // --- zoom --------------------------------------------------------------
+  // `zoomRef` is the live value a gesture writes; `zoom` is the committed copy
+  // the controls render from. `--zoom` itself is deliberately NOT a React-owned
+  // inline style: an unrelated re-render mid-gesture (a live seat event, say)
+  // would otherwise stamp the stale state value back over the DOM and the map
+  // would jump. Its default lives in the stylesheet instead.
+  const zoomRef = useRef(MIN_ZOOM);
+  const [zoom, setZoom] = useState(MIN_ZOOM);
+  const commitTimerRef = useRef<number | null>(null);
+
+  const commitZoom = useCallback((): void => {
+    setZoom(zoomRef.current);
+  }, []);
+
+  const scheduleCommit = useCallback((): void => {
+    if (commitTimerRef.current !== null) {
+      window.clearTimeout(commitTimerRef.current);
+    }
+    commitTimerRef.current = window.setTimeout(() => {
+      commitTimerRef.current = null;
+      setZoom(zoomRef.current);
+    }, ZOOM_COMMIT_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (commitTimerRef.current !== null) {
+        window.clearTimeout(commitTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  /**
+   * Rescale about a focal point, keeping whatever is under the fingers (or the
+   * cursor) fixed. Writes the DOM directly — React state would re-render every
+   * seat per frame. Omit the focal point to zoom about the window's centre.
+   */
+  const applyZoom = useCallback(
+    (next: number, focalClientX?: number, focalClientY?: number): void => {
+      const vp = viewportRef.current;
+      if (!vp) return;
+      const target = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+      const prev = zoomRef.current;
+      if (Math.abs(target - prev) < 0.0005) return;
+
+      const rect = vp.getBoundingClientRect();
+      const fx =
+        focalClientX === undefined ? rect.width / 2 : focalClientX - rect.left;
+      const fy =
+        focalClientY === undefined ? rect.height / 2 : focalClientY - rect.top;
+
+      // Content-space coordinate under the focal point, read at the OLD zoom
+      // and therefore before the canvas resizes.
+      const contentX = (vp.scrollLeft + fx) / prev;
+      const contentY = (vp.scrollTop + fy) / prev;
+
+      zoomRef.current = target;
+      vp.style.setProperty("--zoom", String(target));
+      // Drives the edge fade + scroll containment, both of which only apply
+      // once there is something to pan. Set as an attribute React doesn't own,
+      // for the same reason `--zoom` is.
+      vp.dataset.zoomed = target > MIN_ZOOM ? "1" : "";
+      // Force the layout the variable just invalidated, so the canvas has
+      // already resized when the new scroll offsets are written below.
+      void vp.scrollWidth;
+      vp.scrollLeft = contentX * target - fx;
+      vp.scrollTop = contentY * target - fy;
+    },
+    [],
+  );
+
+  // Pinch and ctrl+wheel. Both need `preventDefault`, which React's own
+  // handlers can't reliably do here — touchmove and wheel are passive by
+  // default on the listeners React attaches at the root.
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return undefined;
+
+    let pinching = false;
+    let startDist = 0;
+    let startZoom = MIN_ZOOM;
+
+    const pair = (e: TouchEvent): [Touch, Touch] | null => {
+      const a = e.touches[0];
+      const b = e.touches[1];
+      return a && b ? [a, b] : null;
+    };
+    const spread = (t: [Touch, Touch]): number =>
+      Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
+
+    const beginPinch = (t: [Touch, Touch]): void => {
+      pinching = true;
+      startDist = spread(t);
+      startZoom = zoomRef.current;
+    };
+
+    const onTouchStart = (e: TouchEvent): void => {
+      const t = pair(e);
+      if (t) beginPinch(t);
+    };
+
+    const onTouchMove = (e: TouchEvent): void => {
+      const t = pair(e);
+      if (!t) return;
+      // Second finger landed mid-gesture without a touchstart we saw: take this
+      // frame as the baseline rather than scaling against a stale distance.
+      if (!pinching) {
+        beginPinch(t);
+        return;
+      }
+      e.preventDefault();
+      if (startDist <= 0) return;
+      applyZoom(
+        startZoom * (spread(t) / startDist),
+        (t[0].clientX + t[1].clientX) / 2,
+        (t[0].clientY + t[1].clientY) / 2,
+      );
+    };
+
+    const onTouchEnd = (e: TouchEvent): void => {
+      if (!pinching || e.touches.length >= 2) return;
+      pinching = false;
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, PINCH_CLICK_GUARD_MS);
+      commitZoom();
+    };
+
+    // A trackpad pinch arrives as exactly this. A plain wheel is left alone so
+    // it still scrolls the map (zoomed) or the page (at rest).
+    const onWheel = (e: WheelEvent): void => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      applyZoom(
+        zoomRef.current * Math.exp(-e.deltaY / 240),
+        e.clientX,
+        e.clientY,
+      );
+      scheduleCommit();
+    };
+
+    vp.addEventListener("touchstart", onTouchStart, { passive: true });
+    vp.addEventListener("touchmove", onTouchMove, { passive: false });
+    vp.addEventListener("touchend", onTouchEnd);
+    vp.addEventListener("touchcancel", onTouchEnd);
+    vp.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      vp.removeEventListener("touchstart", onTouchStart);
+      vp.removeEventListener("touchmove", onTouchMove);
+      vp.removeEventListener("touchend", onTouchEnd);
+      vp.removeEventListener("touchcancel", onTouchEnd);
+      vp.removeEventListener("wheel", onWheel);
+    };
+  }, [applyZoom, commitZoom, scheduleCommit]);
+
+  const stepZoom = (delta: number): void => {
+    applyZoom(zoomRef.current + delta);
+    commitZoom();
+  };
+  const resetZoom = (): void => {
+    applyZoom(MIN_ZOOM);
+    commitZoom();
   };
 
   const interact: SeatInteract = {
@@ -301,51 +499,69 @@ export function SeatMap({
       )
     : 0;
 
+  // Two numbers, straight from the viewBox: the natural width the frame caps
+  // at, and the ratio that fixes the window's height so zoom can't reflow it.
+  const frameVars = {
+    "--map-w": `${totalW}px`,
+    "--map-ar": `${totalW} / ${totalH}`,
+  } as CSSProperties;
+
   return (
     <div className={cx(styles.wrap, dimmed && styles.dimmed)}>
-      {bulk && onBatchPaint ? (
-        <BulkControls state={bulk} onPaint={onBatchPaint} />
-      ) : null}
-      <div
-        className={styles.scroller}
-        ref={scrollerRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-      >
-        <svg
-          width={totalW}
-          height={totalH}
-          viewBox={`0 0 ${totalW} ${totalH}`}
-          className={styles.svg}
-          role="img"
-          aria-label={
-            dimmed
-              ? `Seat map: ${seatCount} seats. No showtime is selected, so seats can't be picked — select a time above.`
-              : neutral
-                ? multiTimes
-                  ? `Seat map: ${seatCount} seats. Availability is not colour-coded because several showtimes are selected; ${freeCount} seats are already open at one of them.`
-                  : `Seat map: ${seatCount} seats, ${freeCount} of them already free.`
-                : `Seat map: ${availableCount} of ${seatCount} seats available across ${layout.rows.filter((r) => r.seats.length > 0).length} rows`
-          }
+      {/* Renders unconditionally now — the zoom cluster is always relevant,
+          while Select all / Deselect all stay conditional inside it. */}
+      <div className={styles.toolbar}>
+        {bulk && onBatchPaint ? (
+          <BulkControls state={bulk} onPaint={onBatchPaint} />
+        ) : null}
+        <ZoomControls
+          zoom={zoom}
+          onStep={stepZoom}
+          onReset={resetZoom}
+        />
+      </div>
+      <div className={styles.frame} style={frameVars}>
+        <div
+          className={styles.viewport}
+          ref={viewportRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
         >
-          <defs>
-            <linearGradient id="cw-screen" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="rgba(214, 219, 228, 0.78)" />
-              <stop offset="100%" stopColor="rgba(214, 219, 228, 0.05)" />
-            </linearGradient>
-            <linearGradient id="cw-spill" x1="0.5" y1="0" x2="0.5" y2="1">
-              <stop offset="0%" stopColor="rgba(214, 219, 228, 0.16)" />
-              <stop offset="100%" stopColor="rgba(214, 219, 228, 0)" />
-            </linearGradient>
-          </defs>
+          <div className={styles.canvas}>
+            <svg
+              viewBox={`0 0 ${totalW} ${totalH}`}
+              className={styles.svg}
+              role="img"
+              aria-label={
+                dimmed
+                  ? `Seat map: ${seatCount} seats. No showtime is selected, so seats can't be picked — select a time above.`
+                  : neutral
+                    ? multiTimes
+                      ? `Seat map: ${seatCount} seats. Availability is not colour-coded because several showtimes are selected; ${freeCount} seats are already open at one of them.`
+                      : `Seat map: ${seatCount} seats, ${freeCount} of them already free.`
+                    : `Seat map: ${availableCount} of ${seatCount} seats available across ${layout.rows.filter((r) => r.seats.length > 0).length} rows`
+              }
+            >
+              <defs>
+                <linearGradient id="cw-screen" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="rgba(214, 219, 228, 0.78)" />
+                  <stop offset="100%" stopColor="rgba(214, 219, 228, 0.05)" />
+                </linearGradient>
+                <linearGradient id="cw-spill" x1="0.5" y1="0" x2="0.5" y2="1">
+                  <stop offset="0%" stopColor="rgba(214, 219, 228, 0.16)" />
+                  <stop offset="100%" stopColor="rgba(214, 219, 228, 0)" />
+                </linearGradient>
+              </defs>
 
-          {renderScreen(totalW)}
-          {rows.map(({ row, y, height }) =>
-            renderRow(row, y, height, totalW, interact),
-          )}
-        </svg>
+              {renderScreen(totalW)}
+              {rows.map(({ row, y, height }) =>
+                renderRow(row, y, height, totalW, interact),
+              )}
+            </svg>
+          </div>
+        </div>
       </div>
       <SeatLegend
         total={seatCount}
@@ -371,6 +587,8 @@ export function SeatMap({
  *
  * Rendered only when selection is on: a read-only or dimmed map has nothing for
  * them to act on, and an always-present pair of disabled buttons is clutter.
+ * Emits bare flex items into the shared toolbar row rather than owning it —
+ * the zoom cluster shares that row and is not conditional.
  */
 function BulkControls({
   state,
@@ -385,7 +603,7 @@ function BulkControls({
   const remaining = seatIds.length - pickedCount;
 
   return (
-    <div className={styles.toolbar}>
+    <>
       <button
         type="button"
         className={styles.toolbarBtn}
@@ -417,6 +635,62 @@ function BulkControls({
       <span className={styles.toolbarCount}>
         {pickedCount} / {seatIds.length} picked
       </span>
+    </>
+  );
+}
+
+/**
+ * Zoom out / current level / zoom in, right-aligned in the toolbar row.
+ *
+ * Always rendered, including on a read-only or dimmed map: fitting the whole
+ * auditorium on a phone makes the seats small enough that being able to zoom in
+ * and *read* them matters whether or not you can pick them. These are also the
+ * keyboard path and the deterministic fallback for a pinch the browser ate by
+ * committing to a scroll first.
+ */
+function ZoomControls({
+  zoom,
+  onStep,
+  onReset,
+}: {
+  zoom: number;
+  onStep: (delta: number) => void;
+  onReset: () => void;
+}): JSX.Element {
+  const atFit = zoom <= MIN_ZOOM + 0.0005;
+  const atMax = zoom >= MAX_ZOOM - 0.0005;
+
+  return (
+    <div className={styles.zoomControls}>
+      <button
+        type="button"
+        className={styles.zoomBtn}
+        onClick={() => onStep(-ZOOM_STEP)}
+        disabled={atFit}
+        aria-label="Zoom out"
+        title={atFit ? "The whole auditorium is already in view" : "Zoom out"}
+      >
+        &minus;
+      </button>
+      <button
+        type="button"
+        className={styles.zoomLabel}
+        onClick={onReset}
+        disabled={atFit}
+        title={atFit ? "The whole auditorium is in view" : "Fit the whole auditorium"}
+      >
+        {atFit ? "Fit" : `${Math.round(zoom * 100)}%`}
+      </button>
+      <button
+        type="button"
+        className={styles.zoomBtn}
+        onClick={() => onStep(ZOOM_STEP)}
+        disabled={atMax}
+        aria-label="Zoom in"
+        title={atMax ? "Maximum zoom" : "Zoom in"}
+      >
+        +
+      </button>
     </div>
   );
 }

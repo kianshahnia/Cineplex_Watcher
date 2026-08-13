@@ -14,7 +14,11 @@
   filter: saturate(0.25);
 }
 
-.dimmed .scroller {
+/* Only the drawing goes inert, not the viewport: the room is still worth
+   looking at, so pinch/pan/zoom keep working while no seat or row letter is a
+   target. (Selection is already off in JS via `interact.enabled`; this is the
+   belt to that braces.) */
+.dimmed .canvas {
   pointer-events: none;
 }
 
@@ -71,11 +75,109 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* horizontal-scrollable container with soft edge fades */
-.scroller {
-  overflow-x: auto;
-  overflow-y: hidden;
+/* --- zoom cluster ------------------------------------------------------- */
+/* Right-aligned in the same toolbar row. These are the keyboard path, the
+   desktop path, and the guaranteed touch path for when a pinch gets eaten by a
+   scroll the browser already committed to. */
+
+.zoomControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.zoomBtn {
+  width: 28px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--hair-strong);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1;
+  color: var(--silver-dim);
+  cursor: pointer;
+  transition:
+    color 180ms ease,
+    border-color 180ms ease,
+    background 180ms ease;
+}
+
+.zoomLabel {
+  min-width: 56px;
+  height: 26px;
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid var(--hair-strong);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--silver-dim);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    color 180ms ease,
+    border-color 180ms ease,
+    background 180ms ease;
+}
+
+.zoomBtn:hover:not(:disabled),
+.zoomLabel:hover:not(:disabled) {
+  color: var(--brass);
+  border-color: var(--hair-brass);
+  background: rgba(200, 168, 107, 0.07);
+}
+
+.zoomBtn:disabled,
+.zoomLabel:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* --- the map: fit by default, zoom inside a fixed window ----------------- */
+/* Sized entirely by the cascade — no ResizeObserver, no layout effect, and no
+   post-hydration snap. `--map-w` / `--map-ar` come inline from the same two
+   numbers SeatMap already computes for the viewBox.
+   Desktop is a no-op: when the card is wider than the auditorium's natural
+   width the frame caps at it and centres, exactly as before. */
+
+.frame {
+  width: min(100%, var(--map-w));
+  margin: 0 auto;
   padding: 12px 0 4px;
+}
+
+.viewport {
+  /* Overwritten imperatively during a gesture — see SeatMap.tsx:applyZoom. The
+     declaration here is what makes the first paint correct without React having
+     to own the value (and therefore without a re-render fighting the gesture). */
+  --zoom: 1;
+  width: 100%;
+  /* The window's height never changes with zoom: it comes from its own width,
+     not from the canvas. That's what stops zooming from reflowing the page. */
+  aspect-ratio: var(--map-ar);
+  overflow: auto;
+  /* Permits one-finger panning, forbids the browser's own pinch-zoom — the
+     value would have to include `pinch-zoom` (or be `auto`) to allow it — so a
+     two-finger gesture here is unambiguously ours. */
+  touch-action: pan-x pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--steel-hi) transparent;
+}
+
+/* Both of these only make sense once there is something to pan.
+   `overscroll-behavior` is deliberately NOT applied at rest: a scroll container
+   with no scrollable overflow is still a scroll container, so `contain` would
+   stop a one-finger drag on the map from scrolling the *page*. The edge fade
+   likewise would just dim the outermost seats of a map that already fits. */
+.viewport[data-zoomed="1"] {
+  overscroll-behavior: contain;
   -webkit-mask-image: linear-gradient(
     90deg,
     transparent 0,
@@ -90,26 +192,31 @@
     black calc(100% - 36px),
     transparent 100%
   );
-  scrollbar-width: thin;
-  scrollbar-color: var(--steel-hi) transparent;
 }
 
-.scroller::-webkit-scrollbar {
+.viewport::-webkit-scrollbar {
+  width: 8px;
   height: 8px;
 }
 
-.scroller::-webkit-scrollbar-thumb {
+.viewport::-webkit-scrollbar-thumb {
   background: var(--steel-hi);
   border-radius: 4px;
 }
 
-.scroller::-webkit-scrollbar-track {
+.viewport::-webkit-scrollbar-track {
   background: transparent;
+}
+
+.canvas {
+  width: calc(100% * var(--zoom));
+  aspect-ratio: var(--map-ar);
 }
 
 .svg {
   display: block;
-  margin: 0 auto;
+  width: 100%;
+  height: 100%;
   user-select: none;
 }
 
@@ -488,4 +595,25 @@
   }
   .legend { gap: 16px; }
   .legendItem { font-size: 10.5px; gap: 8px; }
+}
+
+@media (max-width: 520px) {
+  /* Four items on one 320px line is a wrap into three ragged rows. Let the
+     bulk pair and the zoom cluster each take a line, both flush to their own
+     edge, and drop the count — the panel below already states it. */
+  .toolbar {
+    gap: 8px;
+    margin-bottom: -6px;
+  }
+  .toolbarCount {
+    display: none;
+  }
+  .toolbarBtn {
+    padding: 6px 10px;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+  }
+  .frame {
+    padding: 8px 0 2px;
+  }
 }

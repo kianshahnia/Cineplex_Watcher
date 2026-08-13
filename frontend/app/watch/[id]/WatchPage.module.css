@@ -37,3 +37,14 @@
   opacity: 0.4;
   pointer-events: none;
 }
+
+/* The card's own chrome was eating the phone viewport before the seat map even
+   started — clamp()'s vw term bottoms out at its floor well above 520px, so the
+   floors themselves have to come down. Every px reclaimed here is a px the
+   fitted auditorium gets to use. */
+@media (max-width: 520px) {
+  .mapCard {
+    padding: 20px 12px;
+    border-radius: 8px;
+  }
+}
