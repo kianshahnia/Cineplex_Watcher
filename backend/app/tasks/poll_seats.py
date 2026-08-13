@@ -794,12 +794,48 @@ async def _poll_showtime(
         )
         return 0
 
-    new_statuses: dict[str, str] = availability.get("seatAvailabilities", {})
+    raw_statuses = availability.get("seatAvailabilities")
+    new_statuses: dict[str, str] = raw_statuses if isinstance(raw_statuses, dict) else {}
     is_post_showtime: bool = availability.get("isPostShowtime", False)
+
+    # An upstream 200 that carries no seats at all is not a room where every
+    # seat vanished — it is a response we cannot use. Treat it as a failed
+    # fetch and return *before* the snapshot write below, because overwriting
+    # the snapshot with `{}` is actively harmful: the next poll would read an
+    # empty prev, and since `prev_statuses.get(key, "Occupied")` defaults every
+    # unseen seat to Occupied, it would report the entire house as newly
+    # available. Per-seat watches survive that on their `notified_at` latch,
+    # but every adjacent-seat block would re-alert at once — bugs.md #1 in the
+    # one form its baseline guard cannot catch.
+    #
+    # Counted toward the block canary (return 0 = failed, no status) rather
+    # than silently skipped: a whole cycle of empty bodies is exactly the kind
+    # of upstream degradation the canary exists to surface.
+    if not new_statuses and not is_post_showtime:
+        await log.awarning(
+            "cineplex_empty_availability",
+            showtime_uuid=str(showtime.id),
+            theatre_id=showtime.theatre_id,
+            showtime_id=showtime.showtime_id,
+        )
+        return 0
 
     # --- 2. Load previous availability snapshot from Redis ---
     snapshot_key = make_snapshot_key(str(showtime.id))
     raw_snapshot = await r.get(snapshot_key)
+    prev_statuses: dict[str, str] = {}
+    if raw_snapshot:
+        try:
+            decoded = json.loads(raw_snapshot)
+        except ValueError:
+            # Corrupt payload. Re-baselining costs one quiet cycle; raising here
+            # would propagate out through the un-shielded asyncio.gather and take
+            # down the whole cycle, including every other showtime in it.
+            await log.awarning("snapshot_corrupt", showtime_uuid=str(showtime.id))
+        else:
+            if isinstance(decoded, dict):
+                prev_statuses = decoded
+
     # The very first poll of a showtime has no prior snapshot. We must NOT
     # treat the seats that happen to be open *right now* as fresh
     # "Occupied -> Available" transitions — otherwise a user who starts
@@ -807,8 +843,12 @@ async def _poll_showtime(
     # about every one of them, even though nothing actually changed
     # (bugs.md #1). Instead, the first poll only *establishes the baseline*;
     # real change detection begins on the next cycle.
-    is_baseline_poll = raw_snapshot is None
-    prev_statuses: dict[str, str] = json.loads(raw_snapshot) if raw_snapshot else {}
+    #
+    # Keyed on an EMPTY prev rather than a missing Redis key: `json.dumps({})`
+    # is `"{}"`, which is not None, so a snapshot that was somehow written empty
+    # (or has just been discarded as corrupt above) would otherwise sail past
+    # this guard and claim the whole room just opened.
+    is_baseline_poll = not prev_statuses
 
     # --- 3. Diff: find every seat whose status changed ---
     # Skipped on the baseline poll (see above) — we have no prior state to
