@@ -88,6 +88,61 @@ export function watchShowtimeIso(w: Watch): string | null {
   return w.showtime_at ?? w.showtime.showtime_local ?? w.showtime.showtime_at;
 }
 
+/** The three lines a dashboard card's head is built from. */
+export interface CardHeadings {
+  /** Line 1 of the <h2>. */
+  primary: string;
+  /** Line 2 of the <h2> — the location. Null when there isn't one. */
+  secondary: string | null;
+  /** The small line beside the format plaques. Null = don't render it. */
+  tertiary: string | null;
+  /** The line the badges de-duplicate against — always the one they sit next to. */
+  badgeTitle: string;
+}
+
+/**
+ * What a dashboard card leads with.
+ *
+ * Grouped by movie, the group row above the card already names the film, so
+ * repeating it as the card's headline wastes the line that could tell you which
+ * of four identical-looking showings this one is. So the card leads with the
+ * screening — when, then where — and the film drops to a small line beside the
+ * format plaques.
+ *
+ * **Movie mode only.** Every other mode returns today's card byte for byte:
+ * grouping by theatre would make the location redundant in the heading and
+ * grouping by date would make the date redundant, so no single layout is right
+ * for all five. Generalising to "lead with whatever the group row doesn't
+ * already say" is one more branch here if it is ever wanted.
+ */
+export function cardHeadings(w: Watch, groupBy: GroupBy): CardHeadings {
+  const film = displayTitle(w);
+
+  if (groupBy !== "movie") {
+    return { primary: film, secondary: null, tertiary: null, badgeTitle: film };
+  }
+
+  const when = formatShowtime(watchShowtimeIso(w));
+  const where = theatreNameOf(w);
+
+  // Both facts known, or only one of them — either way the film moves down.
+  // With nothing known there is only the film left, and it must NOT also print
+  // on the small line: one watch would then show its own title twice.
+  const headings =
+    when !== null
+      ? { primary: when, secondary: where, tertiary: film }
+      : where !== null
+        ? { primary: where, secondary: null, tertiary: film }
+        : { primary: film, secondary: null, tertiary: null };
+
+  return {
+    ...headings,
+    // The badges suppress tokens the title beside them already states, so they
+    // must compare against the line they actually sit next to.
+    badgeTitle: headings.tertiary ?? headings.primary,
+  };
+}
+
 /**
  * One summary item on a collapsed group row — "Riverport", "Aug 1 – Aug 3",
  * "2 formats".
@@ -214,6 +269,21 @@ function formatPrecise(d: Date): string {
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+/**
+ * "Sun, Aug 3, 8:00 PM" from an ISO string, or null when there isn't one.
+ *
+ * Pass an offset-less wall clock — see the note in WatchHeader.tsx. Lives here
+ * rather than in `WatchCard` (its only caller until `cardHeadings` needed it)
+ * so that a card leading with the screening time and a group row summarising
+ * the same screening cannot disagree about how it reads.
+ */
+export function formatShowtime(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return formatPrecise(d);
 }
 
 function formatRangeEnd(d: Date, withYear: boolean): string {

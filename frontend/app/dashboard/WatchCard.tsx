@@ -5,12 +5,25 @@ import { useState } from "react";
 
 import { ExperienceBadges } from "@/app/components/ExperienceBadges";
 import { filterExperienceTypes } from "@/lib/experienceTypes";
-import { displayTitle, watchShowtimeIso } from "@/lib/watchGrouping";
+import {
+  cardHeadings,
+  displayTitle,
+  formatShowtime,
+  watchShowtimeIso,
+} from "@/lib/watchGrouping";
+import type { GroupBy } from "@/lib/watchGrouping";
 import type { Watch } from "@/lib/api";
 import styles from "./WatchCard.module.css";
 
 interface Props {
   watch: Watch;
+  /**
+   * Which dimension the dashboard is grouped by.
+   *
+   * Only "movie" changes the card: the group row above it already names the
+   * film, so the heading leads with the screening instead. See `cardHeadings`.
+   */
+  groupBy: GroupBy;
   /**
    * Permanently delete the watch — the card's only destructive action.
    *
@@ -27,20 +40,6 @@ interface Props {
   selectable?: boolean;
   selected?: boolean;
   onToggleSelect?: (w: Watch) => void;
-}
-
-/** Pass an offset-less wall clock — see the note in WatchHeader.tsx. */
-function formatShowtime(iso: string | null): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
 }
 
 function formatRelative(iso: string): string {
@@ -61,6 +60,7 @@ function sortLabels(labels: string[]): string[] {
 
 export function WatchCard({
   watch,
+  groupBy,
   onDelete,
   deleting,
   onRename,
@@ -82,16 +82,27 @@ export function WatchCard({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
 
-  // Both derivations are imported rather than inlined so this card and the
+  // Every derivation here is imported rather than inlined so this card and the
   // grouping can never drift on what a watch is called or when it screens —
   // the group row's label comes from the very same functions.
+  const { primary, secondary, tertiary, badgeTitle } = cardHeadings(
+    watch,
+    groupBy,
+  );
+  // The film, whatever the heading happens to lead with. Screen-reader labels
+  // and the rename tooltip stay on this: someone ticking through cards wants to
+  // hear which movie it is, not a date.
   const displayName = displayTitle(watch);
   const theaterName = showtime.theater_name?.trim();
   const showtimeAt = formatShowtime(watchShowtimeIso(watch));
   // Only decides whether the "details unavailable" fallback still applies —
   // the badges component re-applies the suppression rule itself.
   const hasFormats =
-    filterExperienceTypes(showtime.experience_types, displayName).length > 0;
+    filterExperienceTypes(showtime.experience_types, badgeTitle).length > 0;
+  // Nothing at all is known about this screening. `cardHeadings` has already
+  // fallen back to the film in that case, so the note lands under a bare title
+  // rather than beside a fully populated heading.
+  const detailsUnavailable = !theaterName && !showtimeAt && !hasFormats;
 
   const seatLabels = sortLabels(seats.map((s) => s.seat_label));
   const notifiedCount = seats.filter((s) => s.notified_at !== null).length;
@@ -182,7 +193,15 @@ export function WatchCard({
         </div>
       ) : (
         <div className={styles.titleRow}>
-          <h2 className={styles.title}>{displayName}</h2>
+          {/* Two lines inside one <h2>, so the accessible name still carries
+              both facts as a single heading rather than splitting into a
+              heading plus a stray paragraph. */}
+          <h2 className={styles.title}>
+            <span className={styles.titleMain}>{primary}</span>
+            {secondary ? (
+              <span className={styles.titleSub}>{secondary}</span>
+            ) : null}
+          </h2>
           <button
             type="button"
             className={styles.renameBtn}
@@ -196,21 +215,30 @@ export function WatchCard({
       )}
 
       <div className={styles.metaRow}>
-        {theaterName ? (
-          <span className={styles.metaItem}>{theaterName}</span>
-        ) : null}
-        {theaterName && showtimeAt ? (
-          <span className={styles.metaSep} aria-hidden="true" />
-        ) : null}
-        {showtimeAt ? (
-          <span className={styles.metaItem}>{showtimeAt}</span>
-        ) : null}
+        {/* When the film has moved down here, the theatre and time have moved
+            UP into the heading — printing them twice is the whole thing this
+            layout exists to avoid. */}
+        {tertiary !== null ? (
+          <span className={styles.filmLine}>{tertiary}</span>
+        ) : (
+          <>
+            {theaterName ? (
+              <span className={styles.metaItem}>{theaterName}</span>
+            ) : null}
+            {theaterName && showtimeAt ? (
+              <span className={styles.metaSep} aria-hidden="true" />
+            ) : null}
+            {showtimeAt ? (
+              <span className={styles.metaItem}>{showtimeAt}</span>
+            ) : null}
+          </>
+        )}
         <ExperienceBadges
           types={showtime.experience_types}
-          title={displayName}
+          title={badgeTitle}
           max={3}
         />
-        {!theaterName && !showtimeAt && !hasFormats ? (
+        {detailsUnavailable ? (
           <span className={`${styles.metaItem} ${styles.metaDim}`}>
             Showtime details unavailable
           </span>

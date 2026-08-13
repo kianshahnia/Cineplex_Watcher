@@ -409,6 +409,7 @@ export function DashboardClient(): JSX.Element {
       <li key={w.id} className={styles.gridItem}>
         <WatchCard
           watch={w}
+          groupBy={prefs.groupBy}
           onDelete={onDelete}
           deleting={deletingIds.has(w.id)}
           onRename={onRename}
@@ -420,6 +421,7 @@ export function DashboardClient(): JSX.Element {
       </li>
     ),
     [
+      prefs.groupBy,
       onDelete,
       deletingIds,
       onRename,

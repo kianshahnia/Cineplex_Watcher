@@ -125,11 +125,21 @@
 
 /* --- title + meta ----------------------------------------------------- */
 
+/* Two stacked lines — grouped by movie the heading reads screening-then-theatre,
+   in every other mode it is the film alone and `.titleSub` never renders. */
 .title {
   margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.titleMain {
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: clamp(22px, 2.6vw, 30px);
+  /* A shade under the old title: leading with a date means the headline is a
+     datum, not a name, and it shouldn't shout louder than the group row above. */
+  font-size: clamp(20px, 2.3vw, 27px);
   line-height: 1.12;
   letter-spacing: -0.008em;
   color: var(--mist);
@@ -139,6 +149,14 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  word-break: break-word;
+}
+
+.titleSub {
+  font-family: var(--font-sans);
+  font-size: 14.5px;
+  line-height: 1.35;
+  color: var(--silver);
   word-break: break-word;
 }
 
@@ -283,6 +301,17 @@
 .metaDim {
   color: var(--silver-dim);
   font-size: 13.5px;
+}
+
+/* The film title, once the heading has taken over the screening. Sits inside
+   `.metaRow` so it wraps with, and keeps the same gap as, the format plaques
+   beside it. */
+.filmLine {
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--silver-dim);
+  word-break: break-word;
 }
 
 .metaSep {
