@@ -6,6 +6,7 @@ from app.models.watched_seat import WatchedSeat
 from app.models.seat_event import SeatEvent
 from app.models.magic_link import MagicLink
 from app.models.notification import Notification
+from app.models.contact_message import ContactMessage
 
 __all__ = [
     "Base",
@@ -16,4 +17,5 @@ __all__ = [
     "SeatEvent",
     "MagicLink",
     "Notification",
+    "ContactMessage",
 ]

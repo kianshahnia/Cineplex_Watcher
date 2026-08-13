@@ -1,4 +1,6 @@
-"""Notification service — outbound seat-availability alerts.
+"""Notification service — outbound seat-availability alerts, plus the
+contact-form emails (owner notification + sender receipt) at the end of the
+file, which reuse the same renderer/transport split.
 
 Supports email (Resend), SMS (Twilio), and browser Web Push (pywebpush).
 
@@ -25,6 +27,7 @@ Design notes
 from __future__ import annotations
 
 import json
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from html import escape
@@ -514,6 +517,321 @@ def send_seat_available_push(
         return False
 
     log.info("seat_push_sent", seats=seat_labels)
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Contact form — owner notification + sender receipt
+# ---------------------------------------------------------------------------
+
+
+# Display copy for the topic slugs stored in ``contact_messages.topic``.
+#
+# THREE PLACES HOLD THIS VOCABULARY AND THEY MUST AGREE:
+#   1. here — the human labels (subject lines, email bodies)
+#   2. app/schemas/contact.py — the ``ContactTopic`` Literal, which is what
+#      actually rejects an unknown slug with a 422
+#   3. frontend/lib/contact.ts — CONTACT_TOPICS, the dropdown
+# The keys below are the canonical set; labels are presentation and may be
+# reworded freely without touching stored data or either of the other two.
+CONTACT_TOPIC_LABELS: dict[str, str] = {
+    "question": "Question",
+    "feature": "Feature request",
+    "bug": "Bug report",
+    "feedback": "Feedback",
+    "other": "Something else",
+}
+
+
+def _topic_label(topic: str) -> str:
+    """Human label for a topic slug, tolerant of one we don't know.
+
+    The schema layer rejects unknown slugs long before this runs, but a
+    renderer that raises would turn a typo into a 500 on a form whose whole
+    job is to let people tell us things. Fall back to the raw slug.
+    """
+    return CONTACT_TOPIC_LABELS.get(topic, topic or "Message")
+
+
+def _single_line(value: str) -> str:
+    """Collapse CR/LF so an attacker-controlled value can't shape a header.
+
+    Resend takes JSON, not raw SMTP, so this is not an injection vector today
+    — but a subject line is a header, the sender's address reaches it from an
+    untrusted form, and a renderer should not depend on its caller having
+    validated anything.
+    """
+    return " ".join(value.split())
+
+
+def _html_block(text: str) -> str:
+    """Escape a free-text block, then turn its newlines into ``<br>``.
+
+    Order matters and is the whole point: escaping *after* inserting the tags
+    would escape the tags themselves; inserting *before* escaping is how you
+    ship an HTML-injection bug. Escape first, always.
+    """
+    return escape(text).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+
+
+def contact_recipient() -> str:
+    """Where /contact submissions are emailed, or ``""`` if the feature is off.
+
+    ``contact_to_email`` -> first entry of ``admin_emails`` -> off. The
+    admin-list fallback exists because anyone who has configured admin access
+    has already told us an inbox they read; making them repeat it in a second
+    variable is a way to end up with the form quietly emailing nobody.
+    """
+    if settings.contact_to_email.strip():
+        return settings.contact_to_email.strip()
+    for candidate in settings.admin_emails.split(","):
+        if candidate.strip():
+            return candidate.strip()
+    return ""
+
+
+def build_contact_notification_email(
+    *,
+    sender_email: str,
+    topic: str,
+    message: str,
+    user_agent: str | None = None,
+    user_id: uuid.UUID | None = None,
+) -> RenderedEmail:
+    """Render the owner's copy of a contact-form submission.
+
+    Unlike every other renderer in this module, **the inputs here are
+    attacker-controlled**. Seat labels come from Cineplex; ``message`` is
+    whatever a stranger typed into a public form and it lands in an HTML email
+    body. Every interpolated value goes through ``html.escape``, and free-text
+    blocks go through ``_html_block`` so escaping happens before newlines
+    become ``<br>``.
+
+    The subject leads with the topic so an inbox rule can sort on it.
+    """
+    label = _topic_label(topic)
+    # Escaped for defence in depth, per the plan: nothing renders the subject
+    # as HTML today, and the cost is that the rare address containing '&'
+    # shows as '&amp;' in the inbox. That trade is deliberate — the subject
+    # carries a value from an untrusted form and may well end up somewhere
+    # HTML-shaped later.
+    subject = escape(_single_line(f"[Cinewatch] {label} from {sender_email}"))
+
+    text_lines = [
+        f"Topic:  {label}",
+        f"From:   {sender_email}",
+    ]
+    if user_id is not None:
+        text_lines.append(f"User:   {user_id} (signed in)")
+    else:
+        text_lines.append("User:   (not signed in)")
+    if user_agent:
+        text_lines.append(f"Agent:  {user_agent}")
+    text_lines.extend(["", "-" * 48, "", message, "", "-" * 48, ""])
+    text_lines.append(f"Reply straight to this email — it goes to {sender_email}.")
+    text_body = "\n".join(text_lines)
+
+    meta_rows = [
+        ("Topic", escape(label)),
+        ("From", escape(sender_email)),
+        (
+            "User",
+            f"{escape(str(user_id))} (signed in)" if user_id is not None else "(not signed in)",
+        ),
+    ]
+    if user_agent:
+        meta_rows.append(("Agent", escape(user_agent)))
+    meta_html = "".join(
+        f'<tr><td style="padding:2px 12px 2px 0;color:#888888;font-size:13px;'
+        f'white-space:nowrap;">{name}</td>'
+        f'<td style="padding:2px 0;color:#333333;font-size:13px;'
+        f'word-break:break-word;">{value}</td></tr>'
+        for name, value in meta_rows
+    )
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<body style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;background:#f6f7f9;margin:0;padding:24px;">
+  <table cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;overflow:hidden;">
+    <tr><td style="padding:24px;">
+      <h2 style="margin:0 0 16px 0;color:#111111;font-size:20px;">{escape(label)}</h2>
+      <table cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px 0;">
+        {meta_html}
+      </table>
+      <div style="padding:16px;background:#f6f7f9;border-radius:6px;color:#111111;font-size:15px;line-height:1.5;word-break:break-word;">
+        {_html_block(message)}
+      </div>
+      <p style="margin:24px 0 0 0;color:#888888;font-size:12px;">
+        Reply straight to this email — it goes to {escape(sender_email)}.
+      </p>
+    </td></tr>
+  </table>
+</body>
+</html>
+"""
+    return RenderedEmail(subject=subject, text_body=text_body, html_body=html_body)
+
+
+def build_contact_receipt_email(*, topic: str) -> RenderedEmail:
+    """Render the short receipt sent back to whoever filled in the form.
+
+    **It deliberately does not echo the message.** This mail goes to an
+    arbitrary unauthenticated address, so echoing would turn the form into a
+    channel for delivering attacker-written text to a stranger's inbox from a
+    domain with good sending reputation. Stating the topic is enough to
+    confirm the submission landed; the per-email rate limit bounds the rest.
+    """
+    label = _topic_label(topic)
+    subject = escape(_single_line("We got your message — Cinewatch"))
+
+    text_body = "\n".join(
+        [
+            "Thanks for getting in touch.",
+            "",
+            f"We've received your message ({label}) and it's in the inbox.",
+            "If it needs a reply, it'll come to this address.",
+            "",
+            "— Cinewatch",
+            "",
+        ]
+    )
+
+    html_body = f"""<!DOCTYPE html>
+<html>
+<body style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;background:#f6f7f9;margin:0;padding:24px;">
+  <table cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:8px;overflow:hidden;">
+    <tr><td style="padding:24px;">
+      <h2 style="margin:0 0 8px 0;color:#111111;font-size:20px;">Thanks for getting in touch.</h2>
+      <p style="margin:0 0 8px 0;color:#555555;">
+        We've received your message ({escape(label)}) and it's in the inbox.
+      </p>
+      <p style="margin:0;color:#555555;">
+        If it needs a reply, it'll come to this address.
+      </p>
+      <p style="margin:24px 0 0 0;color:#888888;font-size:12px;">
+        You're receiving this because this address was entered on the contact
+        form at cinewatch.ca. No action is needed.
+      </p>
+    </td></tr>
+  </table>
+</body>
+</html>
+"""
+    return RenderedEmail(subject=subject, text_body=text_body, html_body=html_body)
+
+
+def send_contact_notification_email(
+    *,
+    sender_email: str,
+    topic: str,
+    message: str,
+    user_agent: str | None = None,
+    user_id: uuid.UUID | None = None,
+) -> bool:
+    """Email a contact-form submission to the site owner via Resend.
+
+    Returns ``True`` on a successful API call, ``False`` if the send was
+    skipped (no recipient configured / no API key) or failed. **Never raises**
+    — the caller's success contract is "the row was stored OR this returned
+    True", and an exception here would take the whole submission down.
+
+    ``reply_to`` is the detail that makes the feature usable day to day: the
+    ``from`` address has to stay on the verified cinewatch.ca domain, so the
+    submitter's address goes here instead and hitting Reply in the inbox
+    reaches them directly.
+
+    Synchronous on purpose — the Resend SDK is sync. Async callers must wrap
+    this in ``asyncio.to_thread``.
+    """
+    to_email = contact_recipient()
+    email = build_contact_notification_email(
+        sender_email=sender_email,
+        topic=topic,
+        message=message,
+        user_agent=user_agent,
+        user_id=user_id,
+    )
+
+    if not to_email:
+        # Feature off: nobody has said where these should go. The message is
+        # still stored, so nothing is lost — log the mail we would have sent
+        # so it's visible in dev without any config at all.
+        log.info(
+            "contact_email_skipped_no_recipient",
+            sender=sender_email,
+            topic=topic,
+            subject=email.subject,
+        )
+        return False
+
+    if not settings.resend_api_key:
+        log.info(
+            "contact_email_skipped_no_api_key",
+            to=to_email,
+            sender=sender_email,
+            subject=email.subject,
+        )
+        return False
+
+    try:
+        import resend
+
+        resend.api_key = settings.resend_api_key
+        resend.Emails.send(
+            {
+                "from": settings.from_email,
+                "to": [to_email],
+                "reply_to": sender_email,
+                "subject": email.subject,
+                "html": email.html_body,
+                "text": email.text_body,
+            }
+        )
+    except Exception:
+        log.exception("contact_email_send_failed", to=to_email, sender=sender_email)
+        return False
+
+    log.info("contact_email_sent", to=to_email, sender=sender_email, topic=topic)
+    return True
+
+
+def send_contact_receipt_email(*, to_email: str, topic: str) -> bool:
+    """Send the short "we got it" receipt back to the submitter via Resend.
+
+    Returns ``True`` on a successful API call, ``False`` if skipped (no API
+    key / no address) or failed. Never raises — a failed receipt must not fail
+    the submission, which has already been stored and forwarded.
+
+    Deliberately independent of ``contact_recipient()``: whether the owner has
+    configured an inbox has no bearing on whether the sender gets confirmation.
+    """
+    if not to_email:
+        return False
+
+    email = build_contact_receipt_email(topic=topic)
+
+    if not settings.resend_api_key:
+        log.info("contact_receipt_skipped_no_api_key", to=to_email, subject=email.subject)
+        return False
+
+    try:
+        import resend
+
+        resend.api_key = settings.resend_api_key
+        resend.Emails.send(
+            {
+                "from": settings.from_email,
+                "to": [to_email],
+                "subject": email.subject,
+                "html": email.html_body,
+                "text": email.text_body,
+            }
+        )
+    except Exception:
+        log.exception("contact_receipt_send_failed", to=to_email)
+        return False
+
+    log.info("contact_receipt_sent", to=to_email, topic=topic)
     return True
 
 

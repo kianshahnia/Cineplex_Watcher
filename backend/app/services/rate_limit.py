@@ -74,12 +74,18 @@ def client_ip(request: Request) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _decoded_user_id(request: Request) -> str | None:
+def session_user_id(request: Request) -> str | None:
     """Try to read the user UUID out of the session cookie *without* hitting the DB.
 
     Returns ``None`` for any failure mode (missing cookie, bad signature,
     expired token, missing ``sub`` claim). The caller falls back to per-IP
     bucketing — which is the safe default for unauthenticated traffic.
+
+    Public because it has a second consumer: ``POST /contact`` attaches the
+    account to a submission when there is one, and must not require auth to do
+    it. Was ``_decoded_user_id`` until that second caller existed — a helper two
+    modules depend on isn't private, and importing another module's underscore
+    is how a private name becomes API without anyone deciding it should be.
     """
     token = request.cookies.get("session_token")
     if not token:
@@ -102,7 +108,7 @@ def user_or_ip_key(request: Request) -> str:
     Prefixed with ``user:`` / ``ip:`` so the two namespaces never collide
     (a malicious IP can't poison a real user's bucket by guessing a UUID).
     """
-    user_id = _decoded_user_id(request)
+    user_id = session_user_id(request)
     if user_id:
         return f"user:{user_id}"
     return f"ip:{client_ip(request)}"
@@ -286,6 +292,76 @@ async def enforce_email_login_limit(email: str, redis) -> None:
         # A Redis outage MUST NOT take down login. Log and fall through;
         # the per-IP slowapi limit still provides a safety net.
         await log.awarning("login_email_rate_limit_check_failed", error=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# Per-email guard for POST /contact
+# ---------------------------------------------------------------------------
+
+# Three messages an hour from one address. Generous for a person with a genuine
+# follow-up ("forgot to say which browser"), tight enough that the auto-reply
+# can't be turned into a delivery channel: every accepted submission sends a
+# receipt to an address nobody authenticated, so this cap plus the receipt not
+# echoing the message body is what bounds that abuse (see the plan's §6.3).
+CONTACT_EMAIL_MAX_PER_WINDOW = 3
+CONTACT_EMAIL_WINDOW_SECONDS = 60 * 60  # 1 hour
+
+
+class ContactRateLimited(Exception):
+    """Raised by :func:`enforce_contact_email_limit` when the per-email cap is hit.
+
+    A plain exception, not an ``HTTPException``, so the router owns the HTTP
+    mapping — same split as :class:`EmailLoginRateLimited`.
+    """
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__("Too many contact messages from this email.")
+        self.retry_after = retry_after
+
+
+async def enforce_contact_email_limit(email: str, redis) -> None:
+    """Throttle contact submissions *per sender address*, regardless of source IP.
+
+    Complements the per-IP slowapi decorator on ``POST /contact``, and neither
+    subsumes the other: a per-IP cap cannot see a distributed flood aimed at one
+    address (a botnet is under the ceiling on every individual IP), and a
+    per-email cap cannot see one host working through many addresses.
+
+    Same canonical Redis counter as :func:`enforce_email_login_limit`: ``INCR``,
+    ``EXPIRE`` only on the first hit so the window auto-cleans, raise past the
+    cap. The INCR/EXPIRE race is benign — worst case the bucket outlives its
+    window by one operation.
+
+    Normalised lower+strip so "Foo@Bar.com" and "  foo@bar.com  " share a bucket.
+    """
+    normalized = email.lower().strip()
+    key = f"ratelimit:contact:email:{normalized}"
+    try:
+        count = await redis.incr(key)
+        if count == 1:
+            await redis.expire(key, CONTACT_EMAIL_WINDOW_SECONDS)
+        if count > CONTACT_EMAIL_MAX_PER_WINDOW:
+            ttl = await redis.ttl(key)
+            # ttl == -1 means no expiry was ever set (the EXPIRE above failed);
+            # fall back to the full window so the sender isn't told to wait
+            # forever.
+            retry_after = (
+                ttl if isinstance(ttl, int) and ttl > 0 else CONTACT_EMAIL_WINDOW_SECONDS
+            )
+            await log.awarning(
+                "contact_email_rate_limited",
+                email=normalized,
+                count=count,
+                retry_after=retry_after,
+            )
+            raise ContactRateLimited(retry_after=retry_after)
+    except ContactRateLimited:
+        raise
+    except Exception as exc:
+        # A Redis outage MUST NOT take down the one channel users have for
+        # telling us something is broken — which, during a Redis outage, is
+        # exactly when they will be trying to. The per-IP limit still applies.
+        await log.awarning("contact_email_rate_limit_check_failed", error=str(exc))
 
 
 # ---------------------------------------------------------------------------

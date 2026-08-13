@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     resend_api_key: str = ""
     from_email: str = "alerts@yourdomain.com"
 
+    # Contact form — where /contact submissions are emailed.
+    # Resolution order (see services/notifications.py:contact_recipient):
+    #   contact_to_email -> first entry of admin_emails -> feature off.
+    # "Off" means the rendered mail is logged and nothing is sent; the message
+    # is still written to Postgres, so nothing is lost — you just won't hear
+    # about it. Same blank-value-is-a-dev-no-op convention as Resend / Twilio /
+    # TMDB / the healthcheck ping.
+    contact_to_email: str = ""
+
     # SMS (Twilio)
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""

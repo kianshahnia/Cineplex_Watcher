@@ -69,6 +69,26 @@ class NotificationStats(BaseModel):
     delivered_by_channel: dict[str, int]
 
 
+class ContactStats(BaseModel):
+    """Volume and health of the /contact form.
+
+    ``email_failed`` is the number that actually asks for action: those rows
+    were stored but the notify email was never accepted, so the owner may never
+    have seen them. A non-zero value means "go read ``GET /admin/contact``".
+
+    ``total`` counts *real* submissions only. A honeypot-tripped post is
+    answered with the ordinary success envelope and writes no row at all, so
+    what a bot filtered out is visible in the logs (``contact_honeypot_tripped``)
+    and nowhere else. That is the intended reading, not a gap.
+    """
+
+    total: int
+    last_7d: int
+    email_failed: int
+    # Topic slug ('question' / 'feature' / 'bug' / …) → submission count.
+    by_topic: dict[str, int]
+
+
 class AdminStatsData(BaseModel):
     """The full metrics snapshot returned inside the envelope's ``data`` key."""
 
@@ -80,6 +100,7 @@ class AdminStatsData(BaseModel):
     seats: SeatStats
     events: EventStats
     notifications: NotificationStats
+    contact: ContactStats
 
 
 class AdminStatsResponse(BaseModel):

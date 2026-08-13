@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import Select, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.contact_message import ContactMessage
 from app.models.magic_link import MagicLink
 from app.models.notification import Notification
 from app.models.seat_event import SeatEvent
@@ -143,6 +144,32 @@ async def get_stats(db: AsyncSession) -> dict[str, Any]:
     ).all()
     delivered_by_channel = {row[0]: row[1] for row in delivered_channel_rows}
 
+    # --- Contact form --------------------------------------------------------
+    # Real submissions only: a honeypot trip returns the ordinary success
+    # envelope and writes no row, so what was filtered lives in the logs
+    # (contact_honeypot_tripped) rather than here.
+    contact_total = await _count(db, select(func.count()).select_from(ContactMessage))
+    contact_7d = await _count(
+        db,
+        select(func.count())
+        .select_from(ContactMessage)
+        .where(ContactMessage.created_at >= last_7d),
+    )
+    # The one number that asks for action: stored, but the owner was never
+    # emailed about it. Non-zero means go read GET /admin/contact.
+    contact_email_failed = await _count(
+        db,
+        select(func.count())
+        .select_from(ContactMessage)
+        .where(ContactMessage.email_sent.is_(False)),
+    )
+    contact_topic_rows = (
+        await db.execute(
+            select(ContactMessage.topic, func.count()).group_by(ContactMessage.topic)
+        )
+    ).all()
+    contact_by_topic = {row[0]: row[1] for row in contact_topic_rows}
+
     return {
         "generated_at": now,
         "users": {
@@ -181,5 +208,11 @@ async def get_stats(db: AsyncSession) -> dict[str, Any]:
             "delivered_total": messages_delivered,
             "delivered_last_7d": delivered_7d,
             "delivered_by_channel": delivered_by_channel,
+        },
+        "contact": {
+            "total": contact_total,
+            "last_7d": contact_7d,
+            "email_failed": contact_email_failed,
+            "by_topic": contact_by_topic,
         },
     }
