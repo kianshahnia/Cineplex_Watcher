@@ -146,27 +146,17 @@
   );
 }
 
-/* Tablet / large phone: drop the least-essential link and the "Signed in"
-   label, but KEEP Watchlist + Sign in/out reachable. (Previously every .link
-   was hidden here, which left mobile users with no way to their watchlist.) */
+/* Tablet / phone: the bar reads `Wordmark · Watchlist · ☰`. Everything else —
+   the secondary links and the whole account chip — moves into NavMenu's panel,
+   which is the only reason hiding them here is safe. */
 @media (max-width: 720px) {
   .inner { gap: 12px; }
   .nav { gap: 16px; }
   .linkSecondary { display: none; }
-  .accountTag, .accountRule { display: none; }
-  .accountEmail { max-width: 120px; }
-  .account { padding: 6px 6px 6px 10px; gap: 8px; }
+  .deskOnly { display: none; }
 }
 
-/* Phone: shrink the signed-in indicator to just the Sign-out control so the
-   Watchlist link always has room. Email is still shown on the dashboard. */
 @media (max-width: 520px) {
   .nav { gap: 12px; }
   .link { font-size: 12.5px; }
-  .accountEmail { display: none; }
-  .account {
-    padding: 0;
-    border: none;
-    background: transparent;
-  }
 }

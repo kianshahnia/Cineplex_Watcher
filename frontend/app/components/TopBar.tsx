@@ -1,6 +1,7 @@
 import Link from "next/link";
 
-import { AuthNav } from "./AuthNav";
+import { NavControls } from "./NavControls";
+import { NAV_LINKS } from "./navLinks";
 import { Wordmark } from "./Wordmark";
 import styles from "./TopBar.module.css";
 
@@ -12,24 +13,30 @@ export function TopBar(): JSX.Element {
           <Wordmark size="sm" />
         </Link>
         <nav className={styles.nav} aria-label="Primary">
-          <a
-            className={`${styles.link} ${styles.linkSecondary}`}
-            href="/#how"
-          >
-            How it works
-          </a>
-          <Link className={styles.link} href="/dashboard">Watchlist</Link>
-          {/* Secondary on purpose: `.linkSecondary` carries no styling, it is
-              purely the <=720px kill switch, and the nav is already full at
-              three slots on a phone. The Footer link is what keeps /contact
-              reachable there. */}
-          <Link
-            className={`${styles.link} ${styles.linkSecondary}`}
-            href="/contact"
-          >
-            Contact
-          </Link>
-          <AuthNav />
+          {/* `.linkSecondary` is the <=720px kill switch. A link may only carry
+              it because it is in NAV_LINKS and therefore still reachable from
+              the mobile menu — this used to be a blanket "never hide .link"
+              rule, after hiding every one of them once left phone users with no
+              route to their watchlist (frontend_issues #6). The rule is
+              qualified now, not repealed: hide nothing the menu doesn't hold.
+              Watchlist stays in the bar regardless — it is the destination
+              people come back to daily and burying it behind a tap would be a
+              regression dressed as a cleanup. */}
+          {NAV_LINKS.map((item) => {
+            const cls = item.inBar
+              ? styles.link
+              : `${styles.link} ${styles.linkSecondary}`;
+            return item.hash ? (
+              <a key={item.href} className={cls} href={item.href}>
+                {item.label}
+              </a>
+            ) : (
+              <Link key={item.href} className={cls} href={item.href}>
+                {item.label}
+              </Link>
+            );
+          })}
+          <NavControls />
         </nav>
       </div>
       <div className={styles.rule} aria-hidden="true" />

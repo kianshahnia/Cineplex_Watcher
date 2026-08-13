@@ -1,0 +1,302 @@
+/* The <=720px navigation panel. Hidden entirely above the breakpoint — the
+   desktop bar carries every one of these links itself. */
+
+.trigger,
+.scrim,
+.panel {
+  display: none;
+}
+
+/* --- trigger ----------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .trigger {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    margin-right: -8px;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+}
+
+.bar1,
+.bar2,
+.bar3 {
+  display: block;
+  width: 20px;
+  height: 1px;
+  background: var(--silver);
+  transition:
+    transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 160ms ease,
+    background 200ms ease;
+}
+
+.trigger:hover .bar1,
+.trigger:hover .bar2,
+.trigger:hover .bar3 {
+  background: var(--platinum);
+}
+
+/* Morph to an X: the outer rules meet in the middle and cross, the middle
+   one fades. 6px = the 1px rule plus the 5px gap. */
+.triggerOpen .bar1 {
+  transform: translateY(6px) rotate(45deg);
+  background: var(--brass);
+}
+
+.triggerOpen .bar2 {
+  opacity: 0;
+  transform: scaleX(0.4);
+}
+
+.triggerOpen .bar3 {
+  transform: translateY(-6px) rotate(-45deg);
+  background: var(--brass);
+}
+
+/* --- scrim ------------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .scrim {
+    display: block;
+    position: fixed;
+    inset: var(--topbar-h) 0 0 0;
+    z-index: 18;
+    background: rgba(6, 10, 20, 0.55);
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 220ms ease,
+      visibility 0s linear 220ms;
+  }
+
+  .scrimOpen {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+}
+
+/* --- panel ------------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .panel {
+    display: block;
+    position: fixed;
+    top: var(--topbar-h);
+    left: 0;
+    right: 0;
+    z-index: 19;
+    max-height: calc(100vh - var(--topbar-h));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px var(--page-x) 24px;
+    background: linear-gradient(
+      180deg,
+      rgba(6, 10, 20, 0.97) 0%,
+      rgba(6, 10, 20, 0.94) 100%
+    );
+    backdrop-filter: blur(14px) saturate(1.1);
+    -webkit-backdrop-filter: blur(14px) saturate(1.1);
+    border-bottom: 1px solid var(--hair);
+    box-shadow: var(--depth-card);
+    opacity: 0;
+    transform: translateY(-8px);
+    /* Held in place for the length of the close, then dropped from the
+       accessibility tree and the tab order. */
+    visibility: hidden;
+    transition:
+      opacity 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      visibility 0s linear 220ms;
+  }
+
+  .panelOpen {
+    opacity: 1;
+    transform: translateY(0);
+    visibility: visible;
+    transition-delay: 0s, 0s, 0s;
+  }
+}
+
+/* The brass hairline along the top edge — the same gradient every card in the
+   app uses to mark itself as the live surface. */
+.panel::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--brass) 38%,
+    var(--brass-soft) 50%,
+    var(--brass) 62%,
+    transparent 100%
+  );
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* --- rows -------------------------------------------------------------- */
+
+.list {
+  display: flex;
+  flex-direction: column;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 56px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--hair);
+  color: var(--mist);
+  opacity: 0;
+  transform: translateY(-6px);
+  transition:
+    opacity 240ms ease,
+    transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 180ms ease;
+}
+
+.panelOpen .row {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: calc(var(--i) * 40ms);
+}
+
+.numeral {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--silver-deep);
+  transition: color 180ms ease;
+}
+
+.numeralCurrent {
+  color: var(--brass);
+}
+
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-variation-settings: "opsz" 96;
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.arrow {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  color: var(--silver-deep);
+  transition:
+    transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 180ms ease;
+}
+
+.row:hover .arrow,
+.row:focus-visible .arrow {
+  transform: translateX(4px);
+  color: var(--brass);
+}
+
+.row:hover .numeral,
+.row:focus-visible .numeral {
+  color: var(--silver);
+}
+
+/* --- account block ----------------------------------------------------- */
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 18px;
+  min-height: 46px;
+}
+
+.accountLabel {
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--silver-dim);
+}
+
+.accountEmail {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  color: var(--platinum);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.accountPlaceholder {
+  width: 96px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  opacity: 0.4;
+}
+
+.signOut,
+.signIn {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--silver);
+  padding: 6px 14px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color 180ms ease,
+    border-color 180ms ease,
+    background 180ms ease;
+}
+
+.signOut:hover:not(:disabled),
+.signIn:hover {
+  color: var(--ink);
+  background: var(--platinum);
+  border-color: var(--platinum);
+}
+
+.signOut:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* `globals.css` already collapses every duration to 0.001ms here. What that
+   rule cannot do is remove the offsets, so drop the translate and the stagger
+   explicitly — otherwise the rows land instantly but from the wrong place. */
+@media (prefers-reduced-motion: reduce) {
+  .panel,
+  .row {
+    transform: none;
+  }
+
+  .panelOpen .row {
+    transition-delay: 0s;
+  }
+}
