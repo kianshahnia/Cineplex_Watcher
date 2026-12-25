@@ -11,7 +11,7 @@ export const metadata = {
 };
 
 /** Shown in the masthead and in section 12. One constant, so they cannot drift. */
-const LAST_UPDATED = "August 13, 2026";
+const LAST_UPDATED = "December 24, 2026";
 
 const CONTACT_EMAIL = "contact@cinewatch.ca";
 
@@ -334,9 +334,10 @@ const SECTIONS: Section[] = [
           deletes it.
         </p>
         <p>
-          We also store two items in your browser’s local storage: seat selections
-          you have made but not yet saved, and your watchlist display preferences.
-          Both stay on your device and are never transmitted to us.
+          We also store three items in your browser’s local storage: seat selections
+          you have made but not yet saved, your watchlist display preferences, and
+          which service notices you have read. All three stay on your device and are
+          never transmitted to us.
         </p>
         <p>
           <strong>

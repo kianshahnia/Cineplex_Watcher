@@ -1,9 +1,14 @@
 import Link from "next/link";
 
+import { NOTICES } from "@/content/notices";
+import { sortedNotices } from "@/lib/notices";
 import { NavControls } from "./NavControls";
 import { NAV_LINKS } from "./navLinks";
+import { NoticeBoard } from "./NoticeBoard";
 import { Wordmark } from "./Wordmark";
 import styles from "./TopBar.module.css";
+
+const CURRENT_NOTICES = sortedNotices(NOTICES);
 
 export function TopBar(): JSX.Element {
   return (
@@ -36,6 +41,7 @@ export function TopBar(): JSX.Element {
               </Link>
             );
           })}
+          <NoticeBoard notices={CURRENT_NOTICES} />
           <NavControls />
         </nav>
       </div>

@@ -146,6 +146,14 @@
   );
 }
 
+/* Small tablets, signed in: the links, the notice envelope and the whole account
+   chip do not fit, and Sign out would be cut off. The email says enough. */
+@media (max-width: 900px) {
+  .nav { gap: 16px; }
+  .accountTag,
+  .accountRule { display: none; }
+}
+
 /* Tablet / phone: the bar reads `Wordmark · Watchlist · ☰`. Everything else —
    the secondary links and the whole account chip — moves into NavMenu's panel,
    which is the only reason hiding them here is safe. */

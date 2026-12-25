@@ -1,0 +1,325 @@
+/* The envelope in the top bar and the notice card that comes out of it. No
+   filled brass: an unread envelope is drawn in brass, and its dot is platinum. */
+
+/* --- envelope ------------------------------------------------------------- */
+
+.trigger {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--silver);
+  border-radius: var(--radius-md);
+  transition: color 200ms ease;
+}
+
+.trigger[data-unread] {
+  color: var(--brass);
+}
+
+@media (hover: hover) {
+  .trigger:hover {
+    color: var(--platinum);
+  }
+
+  .trigger[data-unread]:hover {
+    color: var(--brass-soft);
+  }
+}
+
+.envelope {
+  position: relative;
+  display: inline-flex;
+  transform-origin: 50% 40%;
+}
+
+.envelope svg {
+  display: block;
+  /* The open flap stands above the 24-unit box by a hair. */
+  overflow: visible;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Turns over its hinge, the envelope's top edge, while the card is out. */
+.flap {
+  transform-origin: 12px 7.3px;
+  transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.trigger[data-open] .flap {
+  transform: scaleY(-1);
+}
+
+.dot {
+  position: absolute;
+  top: 2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--platinum);
+  /* Cuts the dot out of the envelope's corner. */
+  box-shadow: 0 0 0 2px var(--ink);
+  transform: scale(0);
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.trigger[data-unread] .dot {
+  transform: scale(1);
+}
+
+/* Three shakes, about four seconds apart, then still: the dot and the colour
+   carry it from there. */
+.trigger[data-unread]:not([data-open]) .envelope {
+  animation: shake 4s ease-in-out 900ms 3;
+}
+
+.envelope[data-received] {
+  animation: receive 360ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes shake {
+  0% { transform: rotate(0); }
+  3% { transform: translateY(-1px) rotate(-13deg); }
+  6% { transform: translateY(-1px) rotate(11deg); }
+  9% { transform: translateY(-1px) rotate(-9deg); }
+  12% { transform: rotate(6deg); }
+  15% { transform: rotate(-3deg); }
+  18%, 100% { transform: rotate(0); }
+}
+
+@keyframes receive {
+  0% { transform: scale(1); }
+  35% { transform: translateY(1px) scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+/* --- card ----------------------------------------------------------------- */
+
+.dialog {
+  position: fixed;
+  width: min(480px, calc(100vw - 32px));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: visible;
+  color: var(--platinum);
+  /* The card's translucent gradient over a solid base, as in SignInDialog. */
+  background:
+    linear-gradient(180deg, rgba(22, 31, 51, 0.55) 0%, rgba(11, 19, 34, 0.65) 100%),
+    var(--midnight);
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  box-shadow: var(--depth-card);
+}
+
+.dialog::before {
+  content: "";
+  position: absolute;
+  inset: -1px -1px auto -1px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--brass) 38%,
+    var(--brass-soft) 50%,
+    var(--brass) 62%,
+    transparent 100%
+  );
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.dialog::backdrop {
+  background: rgba(6, 10, 20, 0.6);
+}
+
+/* `--dx` and `--dy` run from the middle of the screen to the envelope; the
+   component sets them before each animation. Only transform and opacity move. */
+.dialog[open] {
+  animation: cardIn 460ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dialog[open]::backdrop {
+  animation: backdropIn 260ms ease-out;
+}
+
+.dialog[open][data-closing] {
+  animation: cardOut 300ms cubic-bezier(0.5, 0, 0.75, 0.4) forwards;
+}
+
+.dialog[open][data-closing]::backdrop {
+  animation: backdropOut 300ms ease-in forwards;
+}
+
+@keyframes cardIn {
+  from {
+    opacity: 0;
+    transform: translate(var(--dx, 0), var(--dy, 0)) scale(0.05);
+  }
+  35% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes cardOut {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  70% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--dx, 0), var(--dy, 0)) scale(0.05);
+  }
+}
+
+@keyframes backdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes backdropOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Fills the dialog's padding box, so a click on the card never targets the
+   <dialog> itself. Scrolls when a short screen cannot fit it. */
+.panel {
+  position: relative;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: 32px 28px 28px;
+}
+
+.title {
+  margin: 0 0 18px;
+  padding-right: 40px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 28px;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: var(--mist);
+}
+
+/* Focus lands here only so a screen reader starts at the text. It is not a
+   control, so it shows no ring. */
+.list:focus,
+.list:focus-visible {
+  outline: none;
+}
+
+.notice + .notice {
+  margin-top: 22px;
+  padding-top: 22px;
+  border-top: 1px solid var(--hair);
+}
+
+.heading {
+  margin: 0 0 8px;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--platinum);
+}
+
+.body {
+  margin: 0 0 12px;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--silver);
+}
+
+.posted {
+  margin: 16px 0 0;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--silver-dim);
+}
+
+.close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  color: var(--silver);
+  transition:
+    color 160ms ease,
+    background-color 160ms ease;
+}
+
+.close:hover {
+  color: var(--platinum);
+  background: rgba(214, 219, 228, 0.06);
+}
+
+/* --- touch and narrow ----------------------------------------------------- */
+
+@media (max-width: 720px), (pointer: coarse) {
+  /* A full tap target that takes no more of the bar than the drawing needs. */
+  .trigger {
+    width: var(--tap, 44px);
+    height: var(--tap, 44px);
+    margin: 0 -8px;
+  }
+
+  .close {
+    top: 10px;
+    right: 10px;
+    width: var(--tap, 44px);
+    height: var(--tap, 44px);
+  }
+}
+
+@media (max-width: 520px) {
+  .panel {
+    padding: 28px 20px 22px;
+  }
+}
+
+/* The smallest phones: the bar has no room for the wider target, and the menu
+   button would run past the gutter. */
+@media (max-width: 340px) {
+  .trigger {
+    width: 40px;
+    margin: 0 -10px 0 -12px;
+  }
+}
+
+/* globals.css only shortens animations, and a 0.001ms run still starts from the
+   envelope. Turn them off; the component also closes at once. */
+@media (prefers-reduced-motion: reduce) {
+  .trigger[data-unread]:not([data-open]) .envelope,
+  .envelope[data-received],
+  .dialog[open],
+  .dialog[open]::backdrop,
+  .dialog[open][data-closing],
+  .dialog[open][data-closing]::backdrop {
+    animation: none;
+  }
+}
